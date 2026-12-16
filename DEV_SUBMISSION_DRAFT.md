@@ -24,13 +24,15 @@ The studio offers two modes:
 
 ## Demo
 
+{% youtube M0yoJ3FmlnU %}
+
+**Full Live Webcam Demo Video (1:58 — uncut live run with Presage SmartSpectra SDK v3.5.0):**
+- [Watch on YouTube](https://youtu.be/M0yoJ3FmlnU)
+- [Download Original MP4 (GitHub Releases v1.0.0)](https://github.com/cyber6058/glassblowers-kiln/releases/download/v1.0.0/glassblowers-kiln-live-demo.mp4)
+
 ![Glassblower's Kiln — Grade S Celadon Jade Vessel with Live SmartSpectra Signals](https://raw.githubusercontent.com/cyber6058/glassblowers-kiln/main/docs/exhibit-celadon.jpg)
 
 ![Glassblower's Kiln — Live Molten Glass Blowing Driven by Real-Time Breathing, Pulse & EDA](https://raw.githubusercontent.com/cyber6058/glassblowers-kiln/main/docs/live-blowing.jpg)
-
-**Full Live Webcam Demo Video (1:58 — uncut live run with Presage SmartSpectra SDK v3.5.0):**
-- [Watch / Download Full Live Demo Video (MP4 on GitHub Releases)](https://github.com/cyber6058/glassblowers-kiln/releases/download/v1.0.0/glassblowers-kiln-live-demo.mp4)
-<!-- Optional: if you also upload the MP4 to YouTube (Unlisted/Public), replace this comment with {% youtube YOUR_YOUTUBE_VIDEO_ID %} for an inline player right inside DEV! -->
 
 What you see in the live capture:
 - **0:00–0:07** Explicit **Camera Consent & Privacy Gate** (API key masked, SDK telemetry off by default, zero camera activation until confirmed).

@@ -12,7 +12,7 @@ Built for the **DEV Presage SmartSpectra SDK Challenge: Round Two** targeting:
 
 ![Glassblower's Kiln — Live Blow & Shape Stage with Real-Time Pulse, Breathing & EDA Waveforms](docs/live-blowing.jpg)
 
-> **Live Demo Video (1:58):** [Watch / Download Live SmartSpectra Demo MP4](https://github.com/cyber6058/glassblowers-kiln/releases/download/v1.0.0/glassblowers-kiln-live-demo.mp4)
+> **Live Demo Video (1:58):** [Watch on YouTube](https://youtu.be/M0yoJ3FmlnU) · [Download MP4 (GitHub Release v1.0.0)](https://github.com/cyber6058/glassblowers-kiln/releases/download/v1.0.0/glassblowers-kiln-live-demo.mp4)
 
 ---
 
