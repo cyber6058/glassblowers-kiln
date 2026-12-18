@@ -543,3 +543,143 @@ button {
 }
 
 .hidden { display: none !important; }
+
+/* Keep the glass and its controls in view as the gallery grows. */
+[hidden] { display: none !important; }
+:focus-visible { outline: 3px solid #94e1ff; outline-offset: 3px; }
+#kilnCanvas:focus-visible { outline-offset: -4px; }
+#consentTitle:focus { outline: none; }
+button, input, select { min-height: 34px; }
+input[type=checkbox] { min-height: auto; }
+.brand h1, .modal-header h2, .exhibit-meta h2 {
+  font-family: Georgia, serif;
+  font-weight: 400;
+  font-size: 1.45rem;
+  line-height: 1.2;
+}
+.topbar { padding: 10px 16px; }
+.topbar-controls { gap: 6px; }
+.topbar-controls button { padding: 6px 9px; }
+.workspace { align-items: start; padding: 12px 16px; gap: 12px; grid-template-columns: minmax(0, 1fr) 350px; }
+.kiln-stage {
+  container-type: inline-size;
+  position: sticky;
+  top: 84px;
+  height: max(610px, calc(100svh - 100px));
+  min-height: 0;
+  max-height: 1040px;
+}
+#kilnCanvas { min-height: 0; position: absolute; inset: 0; }
+.hud-chips { gap: 4px; }
+.chip { padding: 4px 8px; }
+.chip strong { font-size: 0.83rem; font-variant-numeric: tabular-nums; }
+.sidebar { gap: 10px; }
+.panel { padding: 12px; }
+.panel-head { margin-bottom: 8px; }
+.signal-grid { gap: 6px; }
+.metric-card { min-width: 0; padding: 7px 9px; }
+.metric-card .metric-value { font-variant-numeric: tabular-nums; line-height: 1.2; }
+.metric-label { font-size: 0.68rem; letter-spacing: 0.045em; }
+.metric-sub { color: #bbb6c3; }
+.spark { height: 28px; }
+.commission-list { gap: 5px; }
+.comm-btn { display: grid; grid-template-columns: 29px auto; align-items: center; gap: 1px 9px; padding: 7px 8px; }
+.comm-btn svg { width: 29px; height: 39px; grid-row: span 2; color: var(--muted); }
+.comm-btn.active svg { color: var(--amber); }
+.comm-btn strong { font-size: 0.85rem; }
+.comm-btn span { line-height: 1.24; }
+.comm-btn:hover, .practice button:hover { border-color: var(--amber); }
+.guide, .practice {
+  position: absolute;
+  top: 44%;
+  transform: translateY(-50%);
+  font-size: .83rem;
+  max-width: 23%;
+}
+.guide { left: 4%; width: 190px; pointer-events: none; }
+.practice { right: 4%; display: grid; width: 144px; gap: 8px; }
+.guide-head, .practice-title { text-transform: uppercase; letter-spacing: .13em; font-size: .68rem; font-weight: 650; color: #ffd394; }
+.guide-head { border-top: 1px solid #c5864388; padding-top: 10px; }
+#blinkIndicator:not(:empty) { display: block; color: #98ebd5; margin-top: 6px; letter-spacing: .055em; }
+#craftCue { display: block; font: 400 clamp(20px, 2.7cqw, 30px)/1.12 Georgia, serif; margin: 10px 0; text-wrap: balance; }
+#craftAdvice { color: #cec6c2; text-wrap: pretty; }
+#annealTrack { height: 4px; margin-top: 14px; background: #ffffff26; }
+#annealFill { height: 100%; background: #9ce6d4; }
+.practice button {
+  text-align: left;
+  background: #141218e6;
+  border: 1px solid #ffffff38;
+  color: var(--text);
+  border-radius: 8px;
+  padding: 9px 10px;
+  font-size: .84rem;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.practice button[aria-pressed=true] { color: #a2f0da; border-color: #a2f0daaa; }
+.practice kbd { float: right; font: 600 .7rem/1.3 Consolas, monospace; padding: 1px 5px; border: 1px solid #ffffff50; border-radius: 4px; }
+.handsfree-pill, .validation-pill { text-align: center; border-radius: 12px; }
+.handsfree-pill { color: #e8dfd5; }
+.blink-ring { flex-shrink: 0; }
+.kiln-stage[data-stage=exhibit] .exhibit-card { inset: auto 3% 16px; padding: 12px 16px; gap: 12px; }
+.kiln-stage[data-stage=exhibit] .stage-overlay-bottom { display: none; }
+.exhibit-meta h2 { font-size: 1.18rem; }
+.exhibit-meta p, .exhibit-stats { margin-bottom: 5px; }
+.exhibit-actions button { padding: 7px 10px; }
+.modal-actions { justify-content: flex-start; }
+#btnStartSandbox { border-color: #83cfbc; color: #a9ecd9; }
+.modal-card { scrollbar-color: #746059 var(--panel); }
+.setup-grid label, .setup-grid input, .setup-grid select { min-width: 0; }
+.high-contrast :is(.guide,.practice,.validation-pill,.handsfree-pill,.chip,.stepper,.panel) { background: #000; color: #fff; }
+.high-contrast :is(.guide,.practice) { padding: 8px; }
+.high-contrast :is(.metric-sub,#craftAdvice) { color: #fff; }
+@media (max-width: 1340px) {
+  .topbar { position: static; }
+  .kiln-stage { top: 10px; height: max(555px, calc(100svh - 148px)); }
+}
+@media (max-width: 1080px) {
+  .workspace { grid-template-columns: 1fr; }
+  .kiln-stage { position: relative; top: auto; height: clamp(660px, 80svh, 840px); }
+  .sidebar { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+}
+@media (max-width: 720px) {
+  .sidebar, .setup-grid { grid-template-columns: 1fr; }
+  .workspace { padding: 6px; }
+  .topbar { padding: 10px; gap: 7px; }
+  .modal-backdrop { padding: 6px; }
+  .modal-card { padding: 15px; max-height: 96svh; }
+  .modal-actions button { width: 100%; }
+  .sidebar > * { min-width: 0; }
+  .action-row, .exhibit-actions { flex-wrap: wrap; gap: 5px; }
+}
+@container (max-width: 660px) {
+  .stage-overlay-top { top: 9px; left: 8px; right: 8px; gap: 6px; justify-content: center; }
+  .stepper { padding: 5px 6px; gap: 6px; }
+  .stepper li { font-size: .72rem; gap: 3px; }
+  .stepper li span { width: 14px; height: 14px; }
+  .chip { padding: 3px 5px; }
+  .chip strong { font-size: .72rem; }
+  .chip-label { font-size: .6rem; }
+  .guide { top: 96px; left: 0; transform: none; text-align: center; width: 100%; max-width: none; background: #100e14df; padding: 5px 14px; }
+  .guide-head { border: 0; padding: 0; }
+  #blinkIndicator:not(:empty) { display: inline; margin-left: 8px; }
+  #craftCue { font-size: 18px; margin: 3px; }
+  #craftAdvice { font-size: .75rem; }
+  #annealTrack { margin-top: 5px; }
+  .practice { position: absolute; top: auto; bottom: 100px; right: 0; transform: none; width: 100%; max-width: none; display: flex; justify-content: center; gap: 4px; }
+  .practice-title, .practice kbd { display: none; }
+  .practice button { padding: 6px 10px; font-size: .78rem; }
+  .kiln-stage[data-stage=exhibit] .practice { bottom: 185px; }
+  .stage-overlay-bottom { left: 5px; right: 5px; gap: 4px; bottom: 8px; }
+  .validation-pill, .handsfree-pill { font-size: .73rem; padding: 5px 9px; }
+  .exhibit-grade { width: 38px; height: 38px; font-size: 1.4rem; }
+  .kiln-stage[data-stage=exhibit] .exhibit-card { padding: 9px; inset: auto 6px 6px; gap: 7px; }
+  .exhibit-actions button { font-size: .72rem; padding: 4px 7px; }
+  .exhibit-stats { font-size: .72rem; }
+}
+@container (max-width: 365px) {
+  .hud-chips .chip:last-child { display: none; }
+  .stepper li span { display: none; }
+  .stepper { gap: 12px; }
+  .exhibit-grade { display: none; }
+}

@@ -12,7 +12,7 @@
       <span class="ember-dot" aria-hidden="true"></span>
       <div>
         <h1>Glassblower's Kiln</h1>
-        <span class="subtitle">Hands-Free Biometric Studio · Powered by Presage SmartSpectra SDK</span>
+        <span class="subtitle">Breath &amp; glass · Presage SmartSpectra</span>
       </div>
     </div>
 
@@ -34,7 +34,7 @@
 
   <main class="workspace">
     <section class="kiln-stage" aria-label="Glassblowing Kiln Canvas">
-      <canvas id="kilnCanvas" width="960" height="680"></canvas>
+      <canvas id="kilnCanvas" width="960" height="680" tabindex="0" aria-label="Kiln. Time a comfortable exhale as the band crosses the gold outline. Double-blink or press Space to move on." aria-describedby="craftCue stageHint"></canvas>
 
       <div class="stage-overlay-top">
         <ol class="stepper" id="stageStepper" aria-label="Glassblowing Stage">
@@ -64,6 +64,21 @@
         </div>
       </div>
 
+      <div class="guide" id="craftGuide">
+        <div class="guide-head">
+          <span id="craftLabel">The kiln</span>
+          <span id="blinkIndicator" role="status"></span>
+        </div>
+        <strong id="craftCue" aria-live="polite" aria-atomic="true"></strong>
+        <span id="craftAdvice"></span>
+        <div id="annealTrack" hidden><div id="annealFill"></div></div>
+      </div>
+      <div id="practice" class="practice" hidden>
+        <div class="practice-title">Preview · simulated</div>
+        <button type="button" id="practiceFlow" aria-pressed="false" aria-keyshortcuts="F">Blow <kbd>F</kbd></button>
+        <button type="button" id="practiceBlink" aria-keyshortcuts="B">Blink <kbd>B</kbd></button>
+        <button type="button" id="practiceAuto" aria-pressed="true">Auto breath</button>
+      </div>
       <div class="stage-overlay-bottom">
         <div id="validationPill" class="validation-pill" role="status" aria-live="polite">
           Awaiting explicit camera consent to begin sensing.
@@ -74,7 +89,7 @@
         </div>
       </div>
 
-      <div id="exhibitCard" class="exhibit-card hidden" role="dialog" aria-label="Completed Vessel Report">
+      <div id="exhibitCard" class="exhibit-card hidden" role="region" aria-label="Completed vessel" aria-live="polite">
         <div class="exhibit-grade" id="exhibitGrade">A</div>
         <div class="exhibit-meta">
           <h2 id="exhibitTitle">Kyoto Tea Vessel</h2>
@@ -91,7 +106,7 @@
     <aside class="sidebar">
       <section class="panel">
         <div class="panel-head">
-          <h2>Live SmartSpectra Signals</h2>
+          <h2 id="signalTitle">SmartSpectra Signals</h2>
           <span id="sdkVersionTag" class="mono muted">SDK --</span>
         </div>
         <div class="signal-grid">
@@ -127,14 +142,14 @@
           <div class="metric-card compact">
             <span class="metric-label">Hands-Free Blink</span>
             <div class="metric-value"><span id="valBlink">Ready</span></div>
-            <span class="metric-sub">2× blink = Next Stage</span>
+            <span class="metric-sub">Blink twice · 0.22–1.25 s apart</span>
           </div>
         </div>
       </section>
 
       <section class="panel" id="commissionPanel">
         <div class="panel-head">
-          <h2>Commissions &amp; Controls</h2>
+          <h2>Commissions</h2>
           <span class="muted">Keys 1–4 · Space</span>
         </div>
         <div id="commissionList" class="commission-list" role="radiogroup" aria-label="Vessel Blueprints"></div>
@@ -149,7 +164,7 @@
           <h2>Sandbox Preview Controls</h2>
           <span class="warn-tag">NON-LIVE</span>
         </div>
-        <p class="small-note">Simulated signals for UI inspection when no SmartSpectra API key is configured. Use Live SmartSpectra mode for real camera sensing.</p>
+        <p class="small-note">Press F to start or pause simulated airflow. Tap B twice, about half a second apart, to advance. Resume auto to follow the simulated breathing wave again.</p>
         <label class="slider-row">
           <span>Breathing Pace (<strong id="sbBreathOut">7.5</strong> BPM)</span>
           <input id="sbBreath" type="range" min="4.5" max="20" step="0.5" value="7.5">
@@ -185,17 +200,16 @@
       <div class="modal-header">
         <span class="ember-dot" aria-hidden="true"></span>
         <div>
-          <h2 id="consentTitle">Camera Consent &amp; Privacy Gate</h2>
-          <p class="muted">Glassblower's Kiln never starts your camera until you review and confirm below.</p>
+          <h2 id="consentTitle" tabindex="-1">Camera Consent &amp; Privacy Gate</h2>
+          <p class="muted">Shape four vessels at your own pace. Use comfortable breaths and take breaks whenever you need.</p>
         </div>
       </div>
 
       <div class="privacy-box">
         <ul>
-          <li><strong>On-Device Processing:</strong> All pulse, breathing, HRV, blink, expression, and EDA signals are computed locally on your machine by Presage SmartSpectra SDK. Raw camera frames are never recorded, saved, or uploaded.</li>
-          <li><strong>Network Boundary:</strong> Presage servers are contacted only to authenticate your API key and validate credits. Zero third-party AI services are called.</li>
-          <li><strong>In-Memory Only:</strong> Biometric waveforms stay strictly in RAM and vanish immediately when you close the app or click <em>Stop Camera &amp; Wipe</em>.</li>
-          <li><strong>Non-Medical Creative App:</strong> Designed purely as a hands-free creative game and calm breath ritual. It is not a medical device and makes no diagnosis or treatment claims.</li>
+          <li>SmartSpectra processes pulse, breathing, HRV, blinks, expressions and EDA on your device. The studio never records or uploads camera frames.</li>
+          <li>Live and file modes contact Presage for authentication and credits. No external AI service receives your signals.</li>
+          <li>Use <strong>Stop Camera &amp; Wipe</strong> to clear the session and gallery from memory. PNGs you save and files you supply stay on disk.</li>
         </ul>
       </div>
 
@@ -217,11 +231,11 @@
       <div class="checks">
         <label class="check-row">
           <input id="chkConsent" type="checkbox">
-          <span>I explicitly consent to live camera sensing for this session and understand this is a non-medical creative experience.</span>
+          <span>I consent to sensing from the selected camera or file for this session. The readiness check uses the camera. This is a creative, non-medical experience.</span>
         </label>
         <label class="check-row">
           <input id="chkTelemetry" type="checkbox">
-          <span>Enable optional Presage SDK diagnostic telemetry (default: <strong>Off</strong> — when enabled, SmartSpectra sends aggregate session/readiness diagnostics correlated to your API account; never video frames or measured vitals).</span>
+          <span>Send optional session and readiness diagnostics linked to my Presage account. Excludes frames and measured vitals. Off by default.</span>
         </label>
       </div>
 
@@ -231,7 +245,9 @@
       <div class="modal-actions">
         <button id="btnCheckReadiness" class="secondary-btn" type="button">Check Device Readiness</button>
         <button id="btnStartLive" class="primary-btn" type="button">Start Live SmartSpectra Studio</button>
-        <button id="btnStartSandbox" class="ghost-btn" type="button">Open Non-Live Preview Sandbox</button>
+        <button id="btnStartSandbox" class="ghost-btn" type="button">Try preview without camera or key</button>
+        <button id="btnModalWipe" class="danger-btn hidden" type="button">Stop Camera &amp; Wipe</button>
+        <button id="btnReturnStudio" class="ghost-btn hidden" type="button">Return to studio</button>
       </div>
     </div>
   </div>

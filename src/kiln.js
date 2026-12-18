@@ -57,6 +57,9 @@ export const COMMISSIONS = [
     id: 'kyoto-chawan',
     name: 'Kyoto Tea Vessel',
     subtitle: 'Grounded belly · calm introductory craft',
+    hint: 'Follow the broad belly with easy, even exhales.',
+    sweep: { speed: 0.108, width: 0.2, spill: 0.025 },
+    zones: [[0.18, 'foot'], [0.74, 'belly'], [1, 'rim']],
     targetClarity: 75,
     difficulty: 'Apprentice',
     profile: sampleProfile((t) => 0.24 + 0.34 * Math.sin(Math.pow(t, 0.72) * Math.PI * 0.88) + 0.04 * t),
@@ -65,6 +68,9 @@ export const COMMISSIONS = [
     id: 'tidepool-lantern',
     name: 'Tidepool Lantern',
     subtitle: 'Luminous pear swell · graceful narrow collar',
+    hint: 'Fill the low belly. Ease off at the collar.',
+    sweep: { speed: 0.098, width: 0.145, spill: 0.07 },
+    zones: [[0.15, 'foot'], [0.62, 'belly'], [0.9, 'collar'], [1, 'rim']],
     targetClarity: 80,
     difficulty: 'Artisan',
     profile: sampleProfile((t) => {
@@ -77,6 +83,9 @@ export const COMMISSIONS = [
     id: 'starlight-amphora',
     name: 'Starlight Amphora',
     subtitle: 'High shoulder · crisp slender neck',
+    hint: 'Shape the high shoulder. Let the neck draw in.',
+    sweep: { speed: 0.091, width: 0.12, spill: 0.09 },
+    zones: [[0.32, 'base'], [0.73, 'shoulder'], [0.93, 'neck'], [1, 'rim']],
     targetClarity: 84,
     difficulty: 'Master',
     profile: sampleProfile((t) => {
@@ -90,6 +99,9 @@ export const COMMISSIONS = [
     id: 'imperial-gourd',
     name: 'Imperial Double Gourd',
     subtitle: 'Two breath swells · pinched waist equilibrium',
+    hint: 'Round each lobe separately. Rest at the waist.',
+    sweep: { speed: 0.082, width: 0.105, spill: 0.115 },
+    zones: [[0.44, 'lower lobe'], [0.58, 'waist'], [0.86, 'upper lobe'], [1, 'rim']],
     targetClarity: 86,
     difficulty: 'Grandmaster',
     profile: sampleProfile((t) => {
@@ -115,6 +127,21 @@ export class KilnSimulation {
 
   get commission() {
     return COMMISSIONS[this.commissionIndex];
+  }
+
+  get cue() {
+    if (this.stage === 'gather') return 'Warming the glass';
+    if (this.stage === 'anneal') return 'Let the glass cool · breathe comfortably';
+    if (this.stage === 'exhibit') return 'Vessel complete';
+    if (this.mode === 'sanctuary') return 'Breathe at your own pace';
+
+    if (this.fidelity() >= 91) return 'Ready to anneal · double-blink or Space';
+    const { profile, zones } = this.commission;
+    const i = Math.round(this.blowCursor * (SLICE_COUNT - 1));
+    const gap = profile[i] - this.radii[i];
+    const [, zone] = zones.find(([end]) => this.blowCursor <= end);
+    if (gap > 0.02) return `Shape the ${zone}`;
+    return gap < -0.035 ? `Ease off · settle the ${zone}` : `Ease off · ${zone} on target`;
   }
 
   setMode(mode) {
@@ -198,39 +225,44 @@ export class KilnSimulation {
     }
 
     if (this.stage === 'blow') {
-      // Sweep the shaping zone smoothly along the vessel height.
-      const sweepSpeed = 0.11 + (phase === 'inhale' ? 0.08 : 0.03);
+      // The hot band moves independently of the player's breathing. Narrower
+      // tools take longer to traverse the vessel, allowing time to reposition.
+      const challenge = this.mode === 'challenge';
+      const { speed, width, spill } = this.commission.sweep;
+      const sweepSpeed = challenge ? speed : (phase === 'inhale' ? 0.19 : 0.14);
       this.blowCursor += this.blowDirection * sweepSpeed * dt;
-      if (this.blowCursor >= 0.92) {
-        this.blowCursor = 0.92;
+      if (this.blowCursor >= 0.95) {
+        this.blowCursor = 1.9 - this.blowCursor;
         this.blowDirection = -1;
-      } else if (this.blowCursor <= 0.10) {
-        this.blowCursor = 0.10;
+      } else if (this.blowCursor <= 0.05) {
+        this.blowCursor = 0.1 - this.blowCursor;
         this.blowDirection = 1;
       }
 
       const targetProfile = this.commission.profile;
       const instability = clamp(1 - smoothness * 0.65 - composure * 0.35, 0, 0.85);
-      this.rippleEnergy = this.rippleEnergy * 0.9 + instability * airflow * 0.25;
+      const pressure = phase === 'exhale' ? clamp((airflow - 0.12) / 0.42, 0, 1) : 0;
+      this.rippleEnergy += (instability * pressure - this.rippleEnergy) * (1 - Math.exp(-6 * dt));
 
       for (let i = 0; i < SLICE_COUNT; i++) {
         const t = i / (SLICE_COUNT - 1);
         const dist = Math.abs(t - this.blowCursor);
-        const influence = Math.exp(-Math.pow(dist / 0.19, 2));
+        const influence = Math.exp(-Math.pow(dist / (challenge ? width : 0.19), 2));
 
-        if (phase === 'exhale' && airflow > 0.14) {
-          if (this.mode === 'challenge') {
-            // Pulls softly toward target contour while obeying real breath force (over-blowing can overshoot).
-            const desired = targetProfile[i];
-            const overblow = (1 - composure) * 0.12;
-            const push = (desired + overblow - this.radii[i]) * airflow * 1.15 * influence * dt;
-            const wave = Math.sin(this.elapsedSec * 7 + i * 0.9) * this.rippleEnergy * 0.018 * influence;
-            this.radii[i] = clamp(this.radii[i] + push + wave, 0.12, 0.78);
-          } else {
-            // Open Sanctuary: organic breathing sculpture shaped purely by breath rhythm & composure.
-            const organic = 0.22 + airflow * 0.34 * influence;
-            this.radii[i] = clamp(this.radii[i] + (organic - this.radii[i]) * 0.55 * influence * dt, 0.14, 0.72);
-          }
+        if (challenge) {
+          // The mold guides expansion until the glass reaches the outline.
+          // More air can still push through it. On a later light pass, surface
+          // tension draws excess glass back around a narrow neck or waist.
+          const gap = targetProfile[i] - this.radii[i];
+          const expansion = gap > 0 ? Math.min(0.32, 0.085 + gap * 0.85) : spill;
+          const settle = Math.min(0, gap) * 0.75 * Math.max(0, 1 - pressure * 4);
+          const wave = Math.sin(this.elapsedSec * 7 + i * 0.9) * this.rippleEnergy * 0.13;
+          const change = (pressure * expansion + settle + wave) * influence * dt;
+          this.radii[i] = clamp(this.radii[i] + change, 0.1, 0.78);
+        } else if (phase === 'exhale' && airflow > 0.14) {
+          // Open Sanctuary: organic breathing sculpture shaped purely by breath rhythm & composure.
+          const organic = 0.22 + airflow * 0.34 * influence;
+          this.radii[i] = clamp(this.radii[i] + (organic - this.radii[i]) * 0.55 * influence * dt, 0.14, 0.72);
         } else if (phase === 'steady') {
           // Gentle centrifugal smoothing while spinning the blowpipe.
           const prev = this.radii[Math.max(0, i - 1)];
@@ -240,8 +272,9 @@ export class KilnSimulation {
         }
       }
 
-      const clarityDelta = (composure * 0.6 + smoothness * 0.4 - 0.45) * 0.18 * dt;
-      this.clarity = clamp(this.clarity + clarityDelta, 0.2, 0.99);
+      // While hot, glass stays somewhat cloudy. Waiting alone cannot polish it.
+      const hotClarity = 0.25 + composure * 0.32 + smoothness * 0.2;
+      this.clarity += (hotClarity - this.clarity) * (1 - Math.exp(-0.45 * dt));
       return this.snapshot();
     }
 
@@ -251,9 +284,10 @@ export class KilnSimulation {
       this.annealProgress = clamp(this.annealProgress + annealSpeed * dt, 0, 1);
       for (let i = 1; i < SLICE_COUNT - 1; i++) {
         const smooth = (this.radii[i - 1] + this.radii[i] * 2 + this.radii[i + 1]) / 4;
-        this.radii[i] += (smooth - this.radii[i]) * (0.4 + composure * 0.9) * dt;
+        this.radii[i] += (smooth - this.radii[i]) * (0.25 + composure * 0.35) * dt;
       }
-      this.clarity = clamp(this.clarity + (0.14 + composure * 0.26) * dt, 0.2, 1.0);
+      const coolClarity = 0.33 + 0.42 * composure + 0.25 * smoothness;
+      this.clarity += (coolClarity - this.clarity) * (1 - Math.exp(-1.1 * dt));
       if (this.annealProgress >= 1) {
         this.stage = 'exhibit';
         this.completedReport = this.evaluateVessel();
@@ -264,39 +298,50 @@ export class KilnSimulation {
     return this.snapshot();
   }
 
-  evaluateVessel() {
+  fidelity() {
+    // A pinched waist or a narrow neck can occupy just a few slices. Include
+    // the largest local miss so the rest of the vessel cannot hide one bulge.
     const target = this.commission.profile;
     let absErr = 0;
-    let roughness = 0;
+    let peakErr = 0;
     for (let i = 0; i < SLICE_COUNT; i++) {
-      absErr += Math.abs(this.radii[i] - target[i]);
-      if (i > 0 && i < SLICE_COUNT - 1) {
-        const mid = (this.radii[i - 1] + this.radii[i + 1]) / 2;
-        roughness += Math.abs(this.radii[i] - mid);
-      }
+      const err = Math.abs(this.radii[i] - target[i]);
+      absErr += err;
+      peakErr = Math.max(peakErr, err);
     }
-    const meanErr = absErr / SLICE_COUNT;
-    const fidelity = this.mode === 'sanctuary'
-      ? Math.round(clamp(92 - (roughness / SLICE_COUNT) * 260, 72, 100))
-      : Math.round(clamp(100 - meanErr * 230, 0, 100));
-    const clarityPct = Math.round(clamp(this.clarity * 100, 0, 100));
+    const error = 0.7 * absErr / SLICE_COUNT + 0.3 * peakErr;
+    return Math.round(clamp(100 - error * 260, 0, 100));
+  }
+
+  evaluateVessel() {
+    const vessel = {
+      mode: this.mode,
+      glaze: this.glaze,
+      glazeName: GLAZE_PALETTES[this.glaze]?.name || 'Amber Sun',
+      radii: this.radii.map((r) => Number(r.toFixed(3))),
+      clarity: Math.round(clamp(this.clarity * 100, 0, 100)),
+      craftedAt: new Date().toISOString(),
+    };
+    // Keep the optical clarity needed to draw a PNG. Freeform pieces have no score.
+    if (this.mode === 'sanctuary') return { ...vessel, commissionName: 'Open Kiln Sculpture' };
+    let roughness = 0;
+    for (let i = 1; i < SLICE_COUNT - 1; i++) {
+      const mid = (this.radii[i - 1] + this.radii[i + 1]) / 2;
+      roughness += Math.abs(this.radii[i] - mid);
+    }
+    const fidelity = this.fidelity();
     const symmetry = Math.round(clamp(100 - (roughness / SLICE_COUNT) * 420, 35, 100));
-    const total = Math.round(fidelity * 0.5 + clarityPct * 0.35 + symmetry * 0.15);
+    const total = Math.round(fidelity * 0.6 + vessel.clarity * 0.25 + symmetry * 0.15);
     const grade = total >= 90 ? 'S' : total >= 80 ? 'A' : total >= 68 ? 'B' : 'C';
 
     return {
-      mode: this.mode,
+      ...vessel,
       commissionId: this.commission.id,
-      commissionName: this.mode === 'sanctuary' ? 'Open Kiln Sculpture' : this.commission.name,
-      glaze: this.glaze,
-      glazeName: GLAZE_PALETTES[this.glaze]?.name || 'Amber Sun',
+      commissionName: this.commission.name,
       fidelity,
-      clarity: clarityPct,
       symmetry,
       total,
       grade,
-      radii: this.radii.map((r) => Number(r.toFixed(3))),
-      craftedAt: new Date().toISOString(),
     };
   }
 
@@ -304,6 +349,7 @@ export class KilnSimulation {
     return {
       mode: this.mode,
       stage: this.stage,
+      cue: this.cue,
       commissionIndex: this.commissionIndex,
       commission: this.commission,
       gatherHeat: Number(this.gatherHeat.toFixed(3)),

@@ -19,7 +19,7 @@ const embers = Array.from({ length: 46 }, () => ({
   drift: (Math.random() - 0.5) * 0.04,
 }));
 
-let latestBio = {
+const IDLE_BIO = Object.freeze({
   pulseBpm: null,
   breathingBpm: null,
   hrvRmssd: null,
@@ -35,7 +35,14 @@ let latestBio = {
   chestTrace: 0,
   blinkArmed: false,
   source: 'idle',
-};
+});
+let latestBio = IDLE_BIO;
+let lastSampleAt = -Infinity;
+let signalPaused = true;
+let sessionEpoch = 0;
+let setupBusy = false;
+let pendingSetup = null;
+let needsWipeRetry = false;
 
 let audioEnabled = true;
 let reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -101,7 +108,7 @@ function playGlassChime(freqs = [523.25, 659.25, 783.99]) {
 function updateAmbientAudio() {
   if (!audioCtx || !kilnGain || !breathNoiseGain) return;
   const now = audioCtx.currentTime;
-  if (!audioEnabled || !isSessionLive) {
+  if (!audioEnabled || !isSessionLive || signalPaused) {
     kilnGain.gain.setTargetAtTime(0.0001, now, 0.15);
     breathNoiseGain.gain.setTargetAtTime(0.0001, now, 0.15);
     return;
@@ -113,7 +120,7 @@ function updateAmbientAudio() {
   breathNoiseGain.gain.setTargetAtTime(airVol, now, 0.12);
 }
 
-function renderCommissions() {
+function renderCommissions(restoreFocus = false) {
   const list = $('commissionList');
   list.innerHTML = '';
   COMMISSIONS.forEach((c, idx) => {
@@ -122,15 +129,30 @@ function renderCommissions() {
     btn.className = 'comm-btn' + (idx === sim.commissionIndex ? ' active' : '');
     btn.setAttribute('role', 'radio');
     btn.setAttribute('aria-checked', String(idx === sim.commissionIndex));
-    btn.innerHTML = `<strong>${idx + 1}. ${c.name} · ${c.difficulty}</strong><span>${c.subtitle}</span>`;
-    btn.addEventListener('click', () => {
-      sim.selectCommission(idx);
+    btn.tabIndex = idx === sim.commissionIndex ? 0 : -1;
+    // Trace the same 28 slices used for scoring, from foot to rim and back.
+    const edge = c.profile.map((r, i) => [r * 18, 38 - 36 * i / (c.profile.length - 1)]);
+    const outline = [...edge.map(([x, y]) => [15 - x, y]), ...edge.reverse().map(([x, y]) => [15 + x, y])];
+    btn.innerHTML = `<svg aria-hidden="true" viewBox="0 0 30 40"><polygon points="${outline.join(' ')}" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.3"/></svg>
+      <strong>${idx + 1}. ${c.name} · ${c.difficulty}</strong><span>${c.hint}</span>`;
+    function choose(index) {
+      sim.selectCommission(index);
+      lastStageSeen = sim.stage;
       syncExhibitCard();
-      renderCommissions();
+      renderCommissions(true);
       playGlassChime([440, 554.37]);
+    }
+    btn.addEventListener('click', () => choose(idx));
+    btn.addEventListener('keydown', (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const delta = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+      if (!delta) return;
+      event.preventDefault();
+      choose(idx + delta);
     });
     list.appendChild(btn);
   });
+  if (restoreFocus) list.children[sim.commissionIndex].focus();
 }
 
 function renderGallery() {
@@ -145,11 +167,15 @@ function renderGallery() {
     const row = document.createElement('div');
     row.className = 'gallery-item';
     const info = document.createElement('div');
-    info.innerHTML = `<strong>[${entry.grade}] ${entry.commissionName}</strong><br><span class="muted">${entry.glazeName} · ${entry.total} pts</span>`;
+    const scored = entry.mode === 'challenge' && sim.mode === 'challenge';
+    const grade = scored ? `[${entry.grade}] ` : '';
+    const points = scored ? ` · ${entry.total} pts` : '';
+    info.innerHTML = `<strong>${grade}${entry.commissionName}</strong><br><span class="muted">${entry.glazeName}${points}</span>`;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'icon-btn';
     btn.textContent = 'PNG';
+    btn.setAttribute('aria-label', `Save ${entry.glazeName} ${entry.commissionName} as PNG`);
     btn.addEventListener('click', () => exportVesselPng(entry));
     row.append(info, btn);
     container.appendChild(row);
@@ -160,17 +186,24 @@ function syncExhibitCard() {
   const card = $('exhibitCard');
   if (sim.stage === 'exhibit' && sim.completedReport) {
     const r = sim.completedReport;
-    $('exhibitGrade').textContent = r.grade;
+    const scored = r.mode === 'challenge';
+    $('exhibitGrade').classList.toggle('hidden', !scored);
+    $('exhibitGrade').textContent = scored ? r.grade : '';
     $('exhibitTitle').textContent = r.commissionName;
-    $('exhibitGlaze').textContent = `${r.glazeName} · Overall ${r.total}/100`;
-    $('exhibitStats').textContent = `Silhouette Fidelity ${r.fidelity}% · Crystal Clarity ${r.clarity}% · Symmetry ${r.symmetry}%`;
+    $('exhibitGlaze').textContent = scored ? `${r.glazeName} · Overall ${r.total}/100` : r.glazeName;
+    $('exhibitStats').textContent = scored
+      ? `Silhouette Fidelity ${r.fidelity}% · Crystal Clarity ${r.clarity}% · Symmetry ${r.symmetry}%`
+      : 'A freeform sculpture shaped by your breath.';
     card.classList.remove('hidden');
   } else {
+    if (card.contains(document.activeElement)) canvas.focus();
     card.classList.add('hidden');
+    for (const id of ['exhibitGrade', 'exhibitTitle', 'exhibitGlaze', 'exhibitStats']) $(id).textContent = '';
   }
 }
 
 function advanceStudioStage() {
+  if (!isSessionLive || signalPaused || !$('consentModal').classList.contains('hidden')) return;
   const prev = sim.stage;
   if (prev === 'exhibit') {
     if (sim.mode === 'challenge') {
@@ -197,6 +230,8 @@ function advanceStudioStage() {
 }
 
 function exportVesselPng(report) {
+  if (!gallery.includes(report)) return;
+  const scored = report.mode === 'challenge' && sim.mode === 'challenge';
   const out = document.createElement('canvas');
   out.width = 840;
   out.height = 1040;
@@ -260,24 +295,26 @@ function exportVesselPng(report) {
 
   g.fillStyle = pal.core;
   g.font = '600 23px Segoe UI, sans-serif';
-  g.fillText(`${report.glazeName}   ·   Grade ${report.grade} (${report.total}/100)`, 420, 876);
+  g.fillText(scored ? `${report.glazeName}   ·   Grade ${report.grade} (${report.total}/100)` : report.glazeName, 420, 876);
 
   g.fillStyle = '#b4afc0';
   g.font = '17px Segoe UI, sans-serif';
   g.fillText(
-    `Fidelity ${report.fidelity}%   ·   Clarity ${report.clarity}%   ·   Symmetry ${report.symmetry ?? 95}%`,
+    scored ? `Fidelity ${report.fidelity}%   ·   Clarity ${report.clarity}%   ·   Symmetry ${report.symmetry ?? 95}%` : 'Freeform glass',
     420,
     920
   );
 
   g.fillStyle = 'rgba(180, 175, 192, 0.65)';
   g.font = '14px Segoe UI, sans-serif';
-  g.fillText("GLASSBLOWER'S KILN  ·  Crafted 100% hands-free with Presage SmartSpectra SDK", 420, 964);
+  g.fillText("GLASSBLOWER'S KILN  ·  " + (latestBio.source === 'sandbox-non-live' ? 'Sandbox preview' : 'Presage SmartSpectra SDK'), 420, 964);
 
   const link = document.createElement('a');
-  link.download = `${report.commissionId}-${Date.now()}.png`;
+  link.download = `${report.mode === 'sanctuary' ? 'freeform' : report.commissionId}-${Date.now()}.png`;
   link.href = out.toDataURL('image/png');
   link.click();
+  link.removeAttribute('href');
+  out.width = 0;
 }
 
 function drawSparkline(c, values, strokeColor) {
@@ -688,12 +725,77 @@ function drawGhostBlueprint(g, cx, topY, height, maxHalfW, profile) {
   g.restore();
 }
 
+// Practice overrides the simulated airflow only. Live SDK frames never use it.
+let practiceMode = 'auto';
+let blinkNoticeUntil = 0;
+const stagePanel = canvas.closest('.kiln-stage');
+function chooseFlow(mode) {
+  practiceMode = mode;
+  $('practiceFlow').setAttribute('aria-pressed', String(mode === 'blow'));
+  $('practiceFlow').firstChild.textContent = mode === 'blow' ? 'Ease off ' : 'Blow ';
+  $('practiceAuto').setAttribute('aria-pressed', String(mode === 'auto'));
+  $('practiceAuto').textContent = mode === 'auto' ? 'Auto breath on' : 'Resume auto';
+}
+$('practiceFlow').addEventListener('click', () => chooseFlow(practiceMode === 'blow' ? 'rest' : 'blow'));
+$('practiceAuto').addEventListener('click', () => chooseFlow(practiceMode === 'auto' ? 'rest' : 'auto'));
+$('practiceBlink').addEventListener('click', async () => {
+  if ($('practice').hidden || !isSessionLive) return;
+  const epoch = sessionEpoch;
+  try {
+    const res = await fetch('/api/sandbox/controls', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ blink: true }),
+    });
+    if (!res.ok) throw new Error();
+  } catch {
+    if (epoch === sessionEpoch) $('blinkIndicator').textContent = 'Blink unavailable';
+  }
+});
+
+function setLabel(id, text) {
+  const node = $(id);
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function renderGuide(nowMs, sandbox) {
+  const sanctuary = sim.mode === 'sanctuary';
+  if (stagePanel.dataset.stage !== sim.stage) stagePanel.dataset.stage = sim.stage;
+  $('craftGuide').hidden = !isSessionLive;
+  if (!isSessionLive) return;
+  if (signalPaused) {
+    setLabel('craftLabel', 'Paused');
+    setLabel('craftCue', 'Waiting for signals');
+    setLabel('craftAdvice', 'Shaping resumes with the next sample.');
+    setLabel('blinkIndicator', '');
+    $('annealTrack').hidden = true;
+    return;
+  }
+  const ready = sim.stage === 'blow' && !sanctuary && sim.cue.startsWith('Ready');
+  const cooling = sim.stage === 'anneal';
+  setLabel('craftLabel', sanctuary ? 'Freeform' : `Commission 0${sim.commissionIndex + 1} / 04`);
+  setLabel('craftCue', cooling ? 'Annealing' : ready ? 'Ready to anneal' : sim.cue);
+  const next = sandbox ? 'Tap Blink twice, 0.22–1.25 s apart.' : 'Double-blink or press Space.';
+  const advice = cooling ? 'Breathe comfortably as the glass cools.' :
+    sim.stage === 'exhibit' ? (sandbox ? 'Tap Blink twice for a new piece.' : 'Double-blink to start a new piece.') :
+    ready ? next : sanctuary ? 'Follow your own rhythm. There is no target.' : sim.commission.hint;
+  setLabel('craftAdvice', advice);
+  $('annealTrack').hidden = !cooling;
+  if (cooling) $('annealFill').style.width = `${Math.round(sim.annealProgress * 100)}%`;
+  const paired = nowMs < blinkNoticeUntil;
+  setLabel('blinkIndicator', paired ? '2 / 2 · advanced' : latestBio.blinkArmed ? '1 / 2 · blink again' : '');
+  if (paired) setLabel('valBlink', '2× advanced');
+}
+
 function renderKilnFrame(nowMs) {
   const dt = Math.min(0.1, (nowMs - lastFrameMs) / 1000);
   lastFrameMs = nowMs;
 
-  if (isSessionLive) {
-    sim.step(dt, latestBio);
+  const sandbox = latestBio.source === 'sandbox-non-live' && !$('practice').hidden;
+  signalPaused = nowMs - lastSampleAt > 2500;
+  const manual = sandbox && practiceMode !== 'auto';
+  const bio = signalPaused ? IDLE_BIO : manual ? { ...latestBio, breathPhase: practiceMode === 'blow' ? 'exhale' : 'steady',
+    airflow: practiceMode === 'blow' ? 0.64 : 0 } : latestBio;
+  if (isSessionLive && !signalPaused && $('consentModal').classList.contains('hidden')) {
+    sim.step(dt, bio);
     if (sim.stage !== lastStageSeen) {
       if (sim.stage === 'exhibit' && sim.completedReport) {
         gallery.push(sim.completedReport);
@@ -717,8 +819,13 @@ function renderKilnFrame(nowMs) {
   const w = canvas.width;
   const h = canvas.height;
   const cx = w * 0.5;
-  const topY = h * 0.21;
-  const vesselH = h * 0.55;
+  const compact = rect.width <= 660;
+  const exhibiting = sim.stage === 'exhibit';
+  const topY = compact ? 193 * dpr : Math.max(118 * dpr, h * 0.185);
+  const foot = exhibiting
+    ? h - Math.max($('exhibitCard').offsetHeight + 50, compact && sandbox ? 245 : 0) * dpr
+    : h - (compact && sandbox ? 162 : 118) * dpr;
+  const vesselH = Math.max(130 * dpr, Math.min(foot - topY, h * 0.58));
   const maxHalfW = Math.min(w * 0.30, vesselH * 0.52);
 
   const pulseBeat = reducedMotion ? 0 : Math.sin(nowMs * 0.006) * (0.3 + Math.abs(latestBio.arterialTrace || 0) * 0.4);
@@ -757,12 +864,12 @@ function renderKilnFrame(nowMs) {
   pipeGrad.addColorStop(0.5, '#9ea3b8');
   pipeGrad.addColorStop(1, '#262830');
   ctx.fillStyle = pipeGrad;
-  ctx.fillRect(cx - 6 * dpr, 0, 12 * dpr, topY + 14 * dpr);
+  if (!exhibiting) ctx.fillRect(cx - 6 * dpr, 0, 12 * dpr, topY + 14 * dpr);
 
   // Breath airflow glow rushing down the blowpipe on exhale.
-  if (latestBio.breathPhase === 'exhale' && (latestBio.airflow || 0) > 0.12) {
+  if (sim.stage === 'blow' && bio.breathPhase === 'exhale' && bio.airflow > 0.12) {
     ctx.strokeStyle = 'rgba(130, 232, 255, 0.72)';
-    ctx.lineWidth = (2 + latestBio.airflow * 5) * dpr;
+    ctx.lineWidth = (2 + bio.airflow * 5) * dpr;
     ctx.beginPath();
     ctx.moveTo(cx, 0);
     ctx.lineTo(cx, topY + vesselH * (1 - sim.blowCursor));
@@ -814,46 +921,62 @@ function renderKilnFrame(nowMs) {
     for (const sign of [-1, 1]) {
       ctx.beginPath();
       ctx.arc(cx + sign * (curW + 10 * dpr), bandY, 3.6 * dpr, 0, Math.PI * 2);
-      ctx.fillStyle = latestBio.breathPhase === 'exhale' ? '#8ce8ff' : '#ffe096';
+      ctx.fillStyle = bio.breathPhase === 'exhale' ? '#8ce8ff' : '#ffe096';
       ctx.fill();
+      if (sim.mode === 'challenge') {
+        const targetX = cx + sign * sim.commission.profile[sliceIdx] * maxHalfW;
+        ctx.fillStyle = '#ffda86';
+        ctx.fillRect(targetX - 1.4 * dpr, bandY - 8 * dpr, 2.8 * dpr, 16 * dpr);
+      }
     }
     ctx.restore();
   }
 
   // Update lightweight HUD text.
-  const evalNow = sim.evaluateVessel();
-  $('hudOrder').textContent = sim.mode === 'sanctuary' ? 'Open Sanctuary' : sim.commission.name;
-  $('hudFidelity').textContent = sim.mode === 'sanctuary' ? 'Freeform' : `${evalNow.fidelity}%`;
-  $('hudClarity').textContent = `${Math.round(sim.clarity * 100)}%`;
-  $('hudTemp').textContent = `${latestBio.kilnTempC || 920}°C`;
+  const sanctuary = sim.mode === 'sanctuary';
+  $('hudOrder').textContent = sanctuary ? 'Freeform' : sim.commission.name;
+  $('hudFidelity').textContent = isSessionLive && !sanctuary ? `${sim.fidelity()}%` : '--';
+  $('hudClarity').textContent = isSessionLive && !sanctuary ? `${Math.round(sim.clarity * 100)}%` : '--';
+  $('hudTemp').textContent = isSessionLive ? `${latestBio.kilnTempC || 920}°C` : '--';
 
   document.querySelectorAll('#stageStepper li').forEach((li) => {
     const st = li.dataset.stage;
     const curIdx = STAGES.indexOf(sim.stage);
     const idx = STAGES.indexOf(st);
+    if (idx === curIdx) li.setAttribute('aria-current', 'step');
+    else li.removeAttribute('aria-current');
     li.classList.toggle('active', idx === curIdx);
     li.classList.toggle('done', idx < curIdx);
   });
 
+  renderGuide(nowMs, sandbox);
   const hintByStage = {
-    gather: `Warming molten gather (${Math.round(sim.gatherHeat * 100)}%) · Breathe steadily or double-blink to start blowing`,
-    blow: 'Exhale steadily to expand glass toward the golden blueprint · Double-blink or Space to lock & anneal',
-    anneal: `Annealing clarity (${Math.round(sim.annealProgress * 100)}%) · Slow steady breath cools crystal smooth`,
+    gather: 'The band will start moving when the glass is warm.',
+    blow: sandbox ? 'Toggle Blow (F) to shape the glass · Blink twice (B) to cool it' :
+      sanctuary ? 'Shape the glass with each exhale · Double-blink or press Space to cool it'
+        : 'Exhale at the gold marks · Double-blink or press Space to anneal',
+    anneal: 'Cooling the glass · let the kiln finish for you',
     exhibit: 'Vessel cooled and exhibited · Double-blink or press Space to craft another',
   };
-  $('stageHint').textContent = hintByStage[sim.stage];
+  const hint = !isSessionLive ? 'Start a session to shape the glass' :
+    signalPaused ? 'Waiting for input · the kiln is paused' : hintByStage[sim.stage];
+  if ($('stageHint').textContent !== hint) $('stageHint').textContent = hint;
 
   requestAnimationFrame(renderKilnFrame);
 }
 
 function updateMetricsUI(m) {
+  lastSampleAt = performance.now();
+  signalPaused = false;
   latestBio = m;
   $('valPulse').textContent = m.pulseBpm !== null ? Math.round(m.pulseBpm) : '--';
   $('subPulse').textContent = m.pulseConfidence !== null
     ? `Conf ${Math.round(m.pulseConfidence)}% · ${m.pulseStable ? 'Locked' : 'Settling'}`
     : 'Calibrating pulse...';
   $('valBreath').textContent = m.breathingBpm !== null ? m.breathingBpm.toFixed(1) : '--';
-  $('subBreath').textContent = `Phase: ${m.breathPhase} · Airflow ${Math.round((m.airflow || 0) * 100)}%`;
+  $('subBreath').textContent = m.source === 'sandbox-non-live' && practiceMode !== 'auto'
+    ? (practiceMode === 'blow' ? 'Manual · blowing' : 'Manual · resting')
+    : `Phase: ${m.breathPhase} · Airflow ${Math.round((m.airflow || 0) * 100)}%`;
   $('valHrv').textContent = m.hrvRmssd !== null ? Math.round(m.hrvRmssd) : '--';
   $('valEda').textContent = m.edaValue !== null ? m.edaValue.toFixed(2) : '--';
 
@@ -877,7 +1000,8 @@ function updateMetricsUI(m) {
     drawSparkline(sparkBreathCtx, breathTraceBuf, '#6ce5c2');
   }
 
-  if (m.doubleBlinkTriggered) {
+  if (m.doubleBlinkTriggered && $('consentModal').classList.contains('hidden')) {
+    blinkNoticeUntil = performance.now() + 1500;
     advanceStudioStage();
   }
 }
@@ -887,6 +1011,10 @@ function updateStatusUI(state) {
   $('sdkVersionTag').textContent = `SDK v${state.sdkVersion || '3.5'}`;
   isSessionLive = state.mode !== 'idle' && state.status !== 'error';
   $('sandboxPanel').classList.toggle('hidden', state.mode !== 'sandbox');
+  $('practice').hidden = state.mode !== 'sandbox' || !isSessionLive;
+  $('signalTitle').textContent = state.mode === 'sandbox' ? 'Sandbox Signals' :
+    state.mode === 'live-file' ? 'SmartSpectra · video' :
+    state.mode === 'idle' ? 'SmartSpectra Signals' : 'Live SmartSpectra Signals';
 
   if (state.status === 'error') {
     badge.className = 'badge badge-error';
@@ -894,7 +1022,7 @@ function updateStatusUI(state) {
   } else if (state.mode === 'live-camera' || state.mode === 'live-file') {
     if (state.status === 'running') {
       badge.className = 'badge badge-live';
-      badge.textContent = state.mode === 'live-file' ? '● LIVE SMARTSPECTRA (VIDEO)' : '● LIVE SMARTSPECTRA SDK';
+      badge.textContent = state.mode === 'live-file' ? '● SMARTSPECTRA · FILE' : '● LIVE SMARTSPECTRA SDK';
     } else {
       badge.className = 'badge badge-sandbox';
       badge.textContent = '◌ CONNECTING SMARTSPECTRA...';
@@ -908,7 +1036,10 @@ function updateStatusUI(state) {
   }
 
   const pill = $('validationPill');
-  if (state.status === 'error' && state.lastError?.message) {
+  if (state.mode === 'sandbox') {
+    pill.textContent = 'Simulated signals · camera off';
+    pill.className = 'validation-pill';
+  } else if (state.status === 'error' && state.lastError?.message) {
     pill.textContent = `SDK Error (${state.lastError.code}): ${state.lastError.message}`;
     pill.className = 'validation-pill warn';
   } else if (state.validation) {
@@ -918,49 +1049,146 @@ function updateStatusUI(state) {
 }
 
 function connectStream() {
-  if (eventSource) eventSource.close();
-  eventSource = new EventSource('/api/stream');
-  eventSource.addEventListener('metrics', (ev) => updateMetricsUI(JSON.parse(ev.data)));
-  eventSource.addEventListener('status', (ev) => updateStatusUI(JSON.parse(ev.data)));
-  eventSource.addEventListener('validation', (ev) => {
-    const v = JSON.parse(ev.data);
-    const pill = $('validationPill');
-    pill.textContent = v.text;
-    pill.className = 'validation-pill ' + (v.ok ? 'ok' : 'warn');
+  const stream = new EventSource('/api/stream');
+  eventSource = stream;
+  stream.onerror = () => {
+    if (stream !== eventSource) return;
+    lastSampleAt = -Infinity;
+    signalPaused = true;
+    $('sourceBadge').textContent = 'Reconnecting…';
+    $('sourceBadge').className = 'badge badge-sandbox';
+  };
+  // EventSource.close() cannot cancel events that are already in the task queue.
+  const listen = (type, handler) => stream.addEventListener(type, (ev) => {
+    if (stream === eventSource) handler(JSON.parse(ev.data));
   });
-  eventSource.addEventListener('sdkError', (ev) => {
-    const e = JSON.parse(ev.data);
-    const pill = $('validationPill');
-    pill.textContent = `SDK Error (${e.code}): ${e.message}`;
-    pill.className = 'validation-pill warn';
+  listen('metrics', (metrics) => {
+    if (isSessionLive) updateMetricsUI(metrics);
   });
-  eventSource.addEventListener('wiped', () => {
-    pulseTraceBuf.length = 0;
-    breathTraceBuf.length = 0;
-    sparkPulseCtx.clearRect(0, 0, sparkPulseCtx.canvas.width, sparkPulseCtx.canvas.height);
-    sparkBreathCtx.clearRect(0, 0, sparkBreathCtx.canvas.width, sparkBreathCtx.canvas.height);
-    gallery.length = 0;
-    sim.resetVessel();
-    lastStageSeen = sim.stage;
-    $('valPulse').textContent = '--';
-    $('subPulse').textContent = 'Waiting for lock';
-    $('valBreath').textContent = '--';
-    $('subBreath').textContent = 'Phase: steady';
-    $('valHrv').textContent = '--';
-    $('valEda').textContent = '--';
-    $('valBlink').textContent = 'Ready';
-    $('chkConsent').checked = false;
-    $('apiKeyInput').value = '';
-    $('readinessResult').classList.add('hidden');
-    syncExhibitCard();
-    renderGallery();
+  listen('status', (state) => {
+    if (state.mode === 'idle' && !state.consentGranted) {
+      clearSession();
+      if (state.status === 'error') showConsentError(state.lastError?.message || 'SmartSpectra stopped. Check setup and restart.');
+    } else updateStatusUI(state);
   });
+  listen('validation', (v) => {
+    $('validationPill').textContent = v.text;
+    $('validationPill').className = 'validation-pill ' + (v.ok ? 'ok' : 'warn');
+  });
+  listen('sdkError', (e) => {
+    $('validationPill').textContent = `SDK Error (${e.code}): ${e.message}`;
+    $('validationPill').className = 'validation-pill warn';
+  });
+  listen('wiped', clearSession);
+}
+
+function syncSetupControls() {
+  const active = Boolean(eventSource);
+  for (const id of ['btnCheckReadiness', 'btnStartLive', 'btnStartSandbox', 'chkConsent',
+    'chkTelemetry', 'apiKeyInput', 'videoFileInput', 'cameraSelect']) {
+    $(id).disabled = active || setupBusy || needsWipeRetry;
+  }
+  $('btnReturnStudio').classList.toggle('hidden', !active);
+  $('btnModalWipe').classList.toggle('hidden', !active && !needsWipeRetry && !pendingSetup);
+  $('btnModalWipe').disabled = setupBusy && needsWipeRetry;
+}
+
+function setConsentGate(open) {
+  $('consentModal').classList.toggle('hidden', !open);
+  document.querySelector('.topbar').inert = open;
+  document.querySelector('.workspace').inert = open;
+  syncSetupControls();
+  if (open) $('consentTitle').focus();
+  else canvas.focus({ preventScroll: true });
+}
+
+function clearSession() {
+  ++sessionEpoch;
+  pendingSetup?.abort();
+  pendingSetup = null;
+  eventSource?.close();
+  eventSource = null;
+  isSessionLive = false;
+  setupBusy = false;
+  latestBio = IDLE_BIO;
+  signalPaused = true;
+  lastSampleAt = -Infinity;
+  chooseFlow('auto');
+  blinkNoticeUntil = 0;
+  for (const id of ['blinkIndicator', 'craftCue', 'craftAdvice', 'craftLabel']) $(id).textContent = '';
+  $('annealFill').style.width = '0';
+  audioCtx?.close().catch(() => {});
+  audioCtx = kilnOsc = kilnGain = breathNoiseGain = null;
+
+  pulseTraceBuf.length = breathTraceBuf.length = gallery.length = 0;
+  // Reset canvas backing stores and saved drawing paths, even in a suspended tab.
+  for (const c of [canvas, sparkPulseCtx.canvas, sparkBreathCtx.canvas]) c.width = c.width;
+  for (const ember of embers) {
+    ember.x = Math.random();
+    ember.y = Math.random();
+  }
+  sim.selectCommission(0);
+  renderCommissions();
+  setStudioMode('challenge');
+  const defaults = {
+    valPulse: '--', subPulse: 'Waiting for lock', valBreath: '--', subBreath: 'Phase: steady',
+    valHrv: '--', valEda: '--', valBlink: 'Ready', valGlaze: '--', subExpr: 'Expression: --',
+    hudTemp: '--', hudFidelity: '--', hudClarity: '--', hudOrder: sim.commission.name,
+    stageHint: 'Start a session to shape the glass', readinessResult: '', sbBreathOut: '7.5', sbCompOut: '82%',
+  };
+  for (const [id, text] of Object.entries(defaults)) $(id).textContent = text;
+  $('glazeSwatch').style.background = '';
+  $('blinkRing').classList.remove('armed');
+  $('chkConsent').checked = $('chkTelemetry').checked = false;
+  $('apiKeyInput').value = $('videoFileInput').value = $('cameraSelect').value = '';
+  $('sbBreath').value = $('sbBreath').defaultValue;
+  $('sbComp').value = $('sbComp').defaultValue;
+  $('sbExpr').selectedIndex = 0;
+  $('readinessResult').classList.add('hidden');
+  showConsentError('');
+  updateStatusUI({ mode: 'idle', status: 'idle', validation: { ok: true, text: 'Awaiting a new session.' } });
+  setConsentGate(true);
+}
+
+async function stopAndWipe() {
+  if (setupBusy && needsWipeRetry) return;
+  // Revoke access immediately, even if the server is unreachable.
+  clearSession();
+  const epoch = sessionEpoch;
+  setupBusy = true;
+  needsWipeRetry = true;
+  syncSetupControls();
+  $('sourceBadge').textContent = 'Stopping…';
+  $('readinessResult').textContent = 'Clearing this session. Waiting for SmartSpectra to stop…';
+  $('readinessResult').classList.remove('hidden');
+  try {
+    const res = await fetch('/api/session/wipe', { method: 'POST', signal: AbortSignal.timeout(15000) });
+    const state = await res.json();
+    if (sessionEpoch !== epoch) return;
+    if (!res.ok || state.mode !== 'idle' || state.consentGranted !== false) throw new Error();
+    needsWipeRetry = false;
+    updateStatusUI(state);
+  } catch {
+    if (sessionEpoch !== epoch) return;
+    $('sourceBadge').textContent = 'Stop unconfirmed';
+    showConsentError('This tab is cleared. Camera shutdown could not be confirmed. Retry Stop & Wipe or stop the local server.');
+  } finally {
+    if (sessionEpoch === epoch) {
+      $('readinessResult').textContent = '';
+      $('readinessResult').classList.add('hidden');
+      setupBusy = false;
+      syncSetupControls();
+      if (needsWipeRetry) $('btnModalWipe').focus();
+    }
+  }
 }
 
 async function loadInitialStatus() {
+  const epoch = sessionEpoch;
   const res = await fetch('/api/status');
   const data = await res.json();
-  updateStatusUI(data);
+  if (epoch !== sessionEpoch || eventSource || setupBusy) return;
+  $('sdkVersionTag').textContent = `SDK v${data.sdkVersion || '3.5'}`;
 
   const select = $('cameraSelect');
   select.innerHTML = '';
@@ -978,114 +1206,99 @@ async function loadInitialStatus() {
 }
 
 function showConsentError(msg) {
-  const el = $('consentError');
-  if (!msg) {
-    el.classList.add('hidden');
-    return;
-  }
-  el.textContent = msg;
-  el.classList.remove('hidden');
+  $('consentError').textContent = msg;
+  $('consentError').classList.toggle('hidden', !msg);
 }
 
-$('btnCheckReadiness').addEventListener('click', async () => {
+async function runSetup(action) {
+  if (setupBusy || eventSource || needsWipeRetry) return;
+  const preview = action === 'sandbox';
+  const probe = action === 'readiness';
   showConsentError('');
-  if (!$('chkConsent').checked) {
-    return showConsentError('Please check the explicit camera consent box first.');
+  if (!preview && !$('chkConsent').checked) {
+    $('chkConsent').focus();
+    return showConsentError('Please check the camera consent box before using SmartSpectra.');
   }
-  const box = $('readinessResult');
-  box.textContent = 'Running SmartSpectra checkDeviceReadiness()...';
-  box.classList.remove('hidden');
-  try {
-    const res = await fetch('/api/readiness', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        consent: true,
-        apiKey: $('apiKeyInput').value,
-        cameraId: $('cameraSelect').value,
-        enableTelemetry: $('chkTelemetry').checked,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Readiness check failed');
-    box.textContent = `Device Readiness Verdict: ${String(data.verdict).toUpperCase()} — ${data.reason || 'Camera and metrics pipeline ready.'}`;
-  } catch (err) {
-    box.classList.add('hidden');
-    showConsentError(err.message);
-  }
-});
 
-$('btnStartLive').addEventListener('click', async () => {
-  showConsentError('');
-  if (!$('chkConsent').checked) {
-    return showConsentError('Explicit camera consent is required before starting live SmartSpectra capture.');
-  }
+  const epoch = sessionEpoch;
+  const box = $('readinessResult');
+  setupBusy = true;
+  pendingSetup = new AbortController();
+  syncSetupControls();
   try {
-    ensureAudio();
-    const res = await fetch('/api/session/start', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        mode: 'live',
-        consent: true,
-        apiKey: $('apiKeyInput').value,
-        cameraId: $('cameraSelect').value,
-        videoFile: $('videoFileInput').value,
-        enableTelemetry: $('chkTelemetry').checked,
-      }),
+    if (!probe) ensureAudio();
+    box.textContent = probe ? 'Checking device readiness…' : preview ? 'Opening camera-free preview…' : 'Starting SmartSpectra…';
+    box.classList.remove('hidden');
+    // Preview acknowledges only simulated input and never transmits live settings.
+    const body = preview ? { mode: 'sandbox', consent: true } : {
+      consent: true, apiKey: $('apiKeyInput').value, cameraId: $('cameraSelect').value,
+      enableTelemetry: $('chkTelemetry').checked,
+      ...(!probe && { mode: 'live', videoFile: $('videoFileInput').value }),
+    };
+    const res = await fetch(probe ? '/api/readiness' : '/api/session/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      signal: pendingSetup.signal,
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed to start SmartSpectra');
+    if (epoch !== sessionEpoch) return;
+    if (!res.ok) throw new Error(data.error || 'Could not start SmartSpectra.');
+    if (probe) {
+      box.textContent = `Device Readiness Verdict: ${String(data.verdict).toUpperCase()} — ${data.reason || 'Camera and metrics pipeline ready.'}`;
+      return;
+    }
+    box.classList.add('hidden');
+    box.textContent = '';
+    $('apiKeyInput').value = $('videoFileInput').value = '';
+    if (preview) $('chkConsent').checked = $('chkTelemetry').checked = false;
     updateStatusUI(data);
-    $('consentModal').classList.add('hidden');
+    connectStream();
+    setConsentGate(false);
     playGlassChime([392, 523.25]);
   } catch (err) {
+    if (epoch !== sessionEpoch) return;
+    box.classList.add('hidden');
+    box.textContent = '';
     showConsentError(err.message);
+  } finally {
+    if (epoch === sessionEpoch) {
+      setupBusy = false;
+      pendingSetup = null;
+      syncSetupControls();
+      if (!eventSource) $(probe ? 'btnCheckReadiness' : preview ? 'btnStartSandbox' : 'btnStartLive').focus();
+    }
   }
-});
+}
 
-$('btnStartSandbox').addEventListener('click', async () => {
-  showConsentError('');
-  if (!$('chkConsent').checked) {
-    return showConsentError('Please check the acknowledgment box first.');
-  }
-  ensureAudio();
-  const res = await fetch('/api/session/start', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode: 'sandbox', consent: true }),
-  });
-  const data = await res.json();
-  updateStatusUI(data);
-  $('consentModal').classList.add('hidden');
-  playGlassChime([392, 523.25]);
-});
-
-$('btnStopWipe').addEventListener('click', async () => {
-  const res = await fetch('/api/session/wipe', { method: 'POST' });
-  const data = await res.json();
-  updateStatusUI(data);
-  $('consentModal').classList.remove('hidden');
-});
-
+$('btnCheckReadiness').addEventListener('click', () => runSetup('readiness'));
+$('btnStartLive').addEventListener('click', () => runSetup('live'));
+$('btnStartSandbox').addEventListener('click', () => runSetup('sandbox'));
+$('btnStopWipe').addEventListener('click', stopAndWipe);
+$('btnModalWipe').addEventListener('click', stopAndWipe);
+$('btnReturnStudio').addEventListener('click', () => setConsentGate(false));
 $('btnConsentOpen').addEventListener('click', () => {
-  showConsentError('');
-  $('consentModal').classList.remove('hidden');
+  setConsentGate(true);
+  const box = $('readinessResult');
+  box.classList.remove('hidden');
+  box.textContent = `${$('sourceBadge').textContent}. Stop and wipe this session to change setup.`;
 });
 
-$('modeChallenge').addEventListener('click', () => {
-  sim.setMode('challenge');
-  $('modeChallenge').classList.add('active');
-  $('modeSanctuary').classList.remove('active');
+function setStudioMode(mode) {
+  sim.setMode(mode);
+  lastStageSeen = sim.stage;
+  const sanctuary = mode === 'sanctuary';
+  for (const [id, pressed] of [['modeChallenge', !sanctuary], ['modeSanctuary', sanctuary]]) {
+    $(id).classList.toggle('active', pressed);
+    $(id).setAttribute('aria-pressed', String(pressed));
+  }
+  $('commissionList').classList.toggle('hidden', sanctuary);
+  $('commissionPanel').querySelector('.panel-head').classList.toggle('hidden', sanctuary);
+  for (const id of ['hudFidelity', 'hudClarity']) $(id).closest('.chip').classList.toggle('hidden', sanctuary);
+  $('hudOrder').closest('.chip').querySelector('.chip-label').textContent = sanctuary ? 'Studio' : 'Order';
+  renderGallery();
   syncExhibitCard();
-});
-
-$('modeSanctuary').addEventListener('click', () => {
-  sim.setMode('sanctuary');
-  $('modeSanctuary').classList.add('active');
-  $('modeChallenge').classList.remove('active');
-  syncExhibitCard();
-});
+}
+$('modeChallenge').addEventListener('click', () => setStudioMode('challenge'));
+$('modeSanctuary').addEventListener('click', () => setStudioMode('sanctuary'));
 
 $('btnAdvance').addEventListener('click', advanceStudioStage);
 $('btnResetVessel').addEventListener('click', () => {
@@ -1142,14 +1355,24 @@ $('sbComp').addEventListener('input', syncSandboxSliders);
 $('sbExpr').addEventListener('change', syncSandboxSliders);
 
 window.addEventListener('keydown', (e) => {
-  if (!$('consentModal').classList.contains('hidden')) return;
-  if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+  if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (!$('consentModal').classList.contains('hidden')) {
+    if (e.key === 'Escape' && eventSource) setConsentGate(false);
+    return;
+  }
+  if (e.target.isContentEditable || e.target.closest?.('input, textarea, select, a, summary')) return;
   if (e.code === 'Space' || e.code === 'Enter') {
+    if (e.target.closest?.('button, [role="button"]')) return;
     e.preventDefault();
-    advanceStudioStage();
-  } else if (e.key >= '1' && e.key <= '4') {
+    if (!e.repeat) advanceStudioStage();
+  } else if (e.repeat) {
+    return;
+  } else if (!$('practice').hidden && /^[bf]$/i.test(e.key)) {
+    $(e.key.toLowerCase() === 'f' ? 'practiceFlow' : 'practiceBlink').click();
+  } else if (sim.mode === 'challenge' && /^[1-4]$/.test(e.key)) {
     sim.selectCommission(Number(e.key) - 1);
-    renderCommissions();
+    lastStageSeen = sim.stage;
+    renderCommissions($('commissionList').contains(document.activeElement));
     syncExhibitCard();
   } else if (e.key.toLowerCase() === 'm') {
     $('btnAudio').click();
@@ -1159,8 +1382,14 @@ window.addEventListener('keydown', (e) => {
 $('btnMotion').setAttribute('aria-pressed', String(reducedMotion));
 $('btnMotion').textContent = reducedMotion ? 'Motion Reduced' : 'Motion Full';
 
-renderCommissions();
-renderGallery();
-loadInitialStatus();
-connectStream();
+function initializeStudio() {
+  clearSession();
+  const epoch = sessionEpoch;
+  loadInitialStatus().catch(() => {
+    if (epoch === sessionEpoch && !eventSource) showConsentError('Unable to load devices. Check your local server.');
+  });
+}
+initializeStudio();
+window.addEventListener('pagehide', clearSession);
+window.addEventListener('pageshow', (e) => { if (e.persisted) initializeStudio(); });
 requestAnimationFrame(renderKilnFrame);

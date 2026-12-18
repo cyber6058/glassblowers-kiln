@@ -52,11 +52,19 @@ const STATUS_LABELS = {
   [ProcessingStatus.kError]: 'error',
 };
 
+function defaultControls() {
+  return { breathRate: 7.5, composure: 0.82, expression: 'neutral' };
+}
+
 export class SmartSpectraBridge extends EventEmitter {
-  constructor() {
+  constructor({ createSdk = (options) => new SmartSpectraSDK(options) } = {}) {
     super();
+    this.createSdk = createSdk;
+    this.generation = 0;
+    this.teardown = Promise.resolve();
     this.sdk = null;
     this.sandboxTimer = null;
+    this.sampleSandbox = null;
     this.engine = new BiometricStateEngine();
     this.mode = 'idle'; // 'idle' | 'live-camera' | 'live-file' | 'sandbox'
     this.status = 'idle';
@@ -67,7 +75,7 @@ export class SmartSpectraBridge extends EventEmitter {
     this.lastError = null;
     this.lastReadiness = null;
     this.sandboxStartMs = 0;
-    this.sandboxControls = { breathRate: 7.5, composure: 0.82, expression: 'neutral' };
+    this.sandboxControls = defaultControls();
   }
 
   static listCameras() {
@@ -93,34 +101,39 @@ export class SmartSpectraBridge extends EventEmitter {
     };
   }
 
-  async checkReadiness({ apiKey, cameraId = '', enableTelemetry = false }) {
+  async checkReadiness({ apiKey, cameraId = '', enableTelemetry = false, consent = false }) {
+    if (consent !== true) {
+      throw new Error('Explicit camera consent is required before checking device readiness.');
+    }
     const cleanKey = normalizeApiKey(apiKey);
     if (!cleanKey) {
       throw new Error('SmartSpectra API key is required for device readiness check.');
     }
-    await this.stop();
-    const probe = new SmartSpectraSDK({
+    const generation = this.clearSession();
+    await this.teardown;
+    this.requireCurrent(generation);
+    const probe = this.createSdk({
       apiKey: cleanKey,
       requestedMetrics: REQUESTED_METRICS,
-      enableTelemetry: Boolean(enableTelemetry),
+      enableTelemetry: enableTelemetry === true,
       logLevel: SmartSpectraLogLevel.kWarning,
     });
-    try {
-      if (cameraId) {
-        probe.useCamera(CameraSelection.byId(cameraId), { width: 1280, height: 720, fps: 30 });
-      } else {
-        probe.useCamera(CameraSelection.default, { width: 1280, height: 720, fps: 30 });
-      }
-      const result = await probe.checkDeviceReadiness();
-      this.lastReadiness = {
-        verdict: result?.verdict || 'inconclusive',
-        reason: result?.reason || '',
-        checkedAt: new Date().toISOString(),
-      };
-      return this.lastReadiness;
-    } finally {
-      await probe.destroy();
-    }
+    // The native SDK cannot be destroyed mid-probe or overlap a new session.
+    const check = (async () => {
+      const camera = cameraId ? CameraSelection.byId(cameraId) : CameraSelection.default;
+      probe.useCamera(camera, { width: 1280, height: 720, fps: 30 });
+      return probe.checkDeviceReadiness();
+    })();
+    this.teardown = check.then(() => probe.destroy(), () => probe.destroy());
+    await this.teardown;
+    const result = await check;
+    this.requireCurrent(generation);
+    this.lastReadiness = {
+      verdict: result?.verdict || 'inconclusive',
+      reason: String(result?.reason || '').replaceAll(cleanKey, '[redacted]'),
+      checkedAt: new Date().toISOString(),
+    };
+    return this.lastReadiness;
   }
 
   async startLive({
@@ -131,7 +144,7 @@ export class SmartSpectraBridge extends EventEmitter {
     consent = false,
     useCoreMetricsOnly = false,
   }) {
-    if (!consent) {
+    if (consent !== true) {
       throw new Error('Explicit camera/biometric consent is required before starting SmartSpectra.');
     }
     const cleanKey = normalizeApiKey(apiKey);
@@ -142,12 +155,18 @@ export class SmartSpectraBridge extends EventEmitter {
       throw new Error('Specified video file does not exist on disk.');
     }
 
-    await this.stop();
-    this.engine.reset();
+    const generation = this.clearSession();
+    await this.teardown;
+    this.requireCurrent(generation);
+    const sdk = this.createSdk({
+      apiKey: cleanKey,
+      requestedMetrics: useCoreMetricsOnly ? CORE_METRICS : REQUESTED_METRICS,
+      enableTelemetry: enableTelemetry === true,
+      logLevel: SmartSpectraLogLevel.kWarning,
+    });
+    this.sdk = sdk;
     this.consentGranted = true;
-    this.telemetryEnabled = Boolean(enableTelemetry);
-    this.lastError = null;
-    this.lastMetrics = null;
+    this.telemetryEnabled = enableTelemetry === true;
     this.mode = videoFile ? 'live-file' : 'live-camera';
     this.status = 'starting';
     this.lastValidation = {
@@ -156,16 +175,12 @@ export class SmartSpectraBridge extends EventEmitter {
       text: 'Authenticating API key & opening camera with SmartSpectra SDK...',
     };
 
-    const metricsList = useCoreMetricsOnly ? CORE_METRICS : REQUESTED_METRICS;
-    const sdk = new SmartSpectraSDK({
-      apiKey: cleanKey,
-      requestedMetrics: metricsList,
-      enableTelemetry: this.telemetryEnabled,
-      logLevel: SmartSpectraLogLevel.kWarning,
-    });
-    this.sdk = sdk;
-
     sdk.on('processingStatus', (code) => {
+      if (generation !== this.generation) return;
+      if (code === ProcessingStatus.kIdle && ['running', 'stopping'].includes(this.status)) {
+        this.stop().catch(() => console.error('Could not release the SDK. Restart the server.'));
+        return;
+      }
       this.status = STATUS_LABELS[code] || 'running';
       if (this.status === 'running' && !this.lastMetrics && !this.lastError) {
         this.lastValidation = {
@@ -181,12 +196,13 @@ export class SmartSpectraBridge extends EventEmitter {
     });
 
     sdk.on('validationStatus', (code, _ts, hint) => {
-      if (this.status === 'error') return;
+      if (generation !== this.generation || this.status === 'error') return;
       this.lastValidation = describeValidation(code, hint);
       this.emit('validation', this.lastValidation);
     });
 
     sdk.on('metrics', (buf, timestampUs) => {
+      if (generation !== this.generation || this.status === 'error') return;
       try {
         if (this.status === 'starting') {
           this.status = 'running';
@@ -206,6 +222,7 @@ export class SmartSpectraBridge extends EventEmitter {
     });
 
     sdk.on('error', (code, message, retryable) => {
+      if (generation !== this.generation) return;
       // Auto-fallback to core metrics if an API key plan does not authorize premium metrics.
       if (code === SmartSpectraErrorCode.kMetricNotAuthorized && !useCoreMetricsOnly) {
         this.startLive({
@@ -225,8 +242,9 @@ export class SmartSpectraBridge extends EventEmitter {
         ? 'API Key rejected (401 Authentication Failed). Verify you copied the full Physiology API key from physiology.presagetech.com (not Key ID or promo code).'
         : lowFps
           ? 'SmartSpectra stopped due to sustained low frame rate. Improve lighting and start a fresh session.'
-          : message || 'SmartSpectra SDK error';
+          : String(message || 'SmartSpectra SDK error').replaceAll(cleanKey, '[redacted]');
 
+      this.clearSession();
       this.lastError = {
         code,
         message: friendlyMessage,
@@ -250,16 +268,19 @@ export class SmartSpectraBridge extends EventEmitter {
 
       sdk.start();
     } catch (err) {
-      await this.stop();
+      this.requireCurrent(generation);
+      this.clearSession();
       this.lastError = {
         code: -1,
-        message: err?.message || 'Failed to start SmartSpectra capture',
+        message: String(err?.message || 'Failed to start SmartSpectra capture').replaceAll(cleanKey, '[redacted]'),
         retryable: true,
       };
       this.status = 'error';
       this.emit('sdkError', this.lastError);
       this.emit('status', this.getState());
-      throw err;
+      const message = this.lastError.message;
+      await this.teardown;
+      throw new Error(message);
     }
 
     this.emit('status', this.getState());
@@ -267,11 +288,12 @@ export class SmartSpectraBridge extends EventEmitter {
   }
 
   async startSandbox({ consent = false } = {}) {
-    if (!consent) {
+    if (consent !== true) {
       throw new Error('Explicit acknowledgement is required before entering preview sandbox.');
     }
-    await this.stop();
-    this.engine.reset();
+    const generation = this.clearSession();
+    await this.teardown;
+    this.requireCurrent(generation);
     this.consentGranted = true;
     this.telemetryEnabled = false;
     this.lastError = null;
@@ -284,7 +306,8 @@ export class SmartSpectraBridge extends EventEmitter {
       text: 'NON-LIVE SANDBOX PREVIEW — connect SMARTSPECTRA_API_KEY for live webcam sensing',
     };
 
-    this.sandboxTimer = setInterval(() => {
+    this.sampleSandbox = (blinking = false) => {
+      if (generation !== this.generation) return;
       const nowMs = Date.now();
       const t = (nowMs - this.sandboxStartMs) / 1000;
       const br = this.sandboxControls.breathRate;
@@ -306,7 +329,7 @@ export class SmartSpectraBridge extends EventEmitter {
         chestTrace: Number((breathWave * 12).toFixed(3)),
         abdomenTrace: Number((breathWave * 10.5).toFixed(3)),
         edaValue: t > 5 ? Number((1.2 + (1 - comp) * 2.1).toFixed(2)) : null,
-        blinking: false,
+        blinking,
         talking: false,
         dominantExpression: this.sandboxControls.expression,
         expressionConfidence: 84,
@@ -314,13 +337,15 @@ export class SmartSpectraBridge extends EventEmitter {
       const enriched = this.engine.ingest(snap);
       this.lastMetrics = { ...enriched, source: 'sandbox-non-live' };
       this.emit('metrics', this.lastMetrics);
-    }, 125);
+    };
+    this.sandboxTimer = setInterval(this.sampleSandbox, 125);
 
     this.emit('status', this.getState());
     return this.getState();
   }
 
-  updateSandboxControls({ breathRate, composure, expression } = {}) {
+  updateSandboxControls({ breathRate, composure, expression, blink } = {}) {
+    if (this.mode !== 'sandbox') return;
     if (typeof breathRate === 'number' && Number.isFinite(breathRate)) {
       this.sandboxControls.breathRate = Math.max(4, Math.min(24, breathRate));
     }
@@ -330,42 +355,60 @@ export class SmartSpectraBridge extends EventEmitter {
     if (typeof expression === 'string' && ['neutral', 'happy', 'surprise', 'sad'].includes(expression)) {
       this.sandboxControls.expression = expression;
     }
+    // A click injects just one sample. The same timing detector as live mode
+    // decides whether two rising edges form a deliberate double blink.
+    if (blink === true) this.sampleSandbox(true);
   }
 
-  async stop() {
+  requireCurrent(generation) {
+    if (generation !== this.generation) throw new Error('Session request cancelled.');
+  }
+
+  clearSession() {
+    // Invalidate callbacks and pending starts synchronously, before any await.
+    const generation = ++this.generation;
     if (this.sandboxTimer) {
       clearInterval(this.sandboxTimer);
       this.sandboxTimer = null;
     }
+    this.sampleSandbox = null;
+    this.sandboxStartMs = 0;
     if (this.sdk) {
       const current = this.sdk;
       this.sdk = null;
-      try {
-        await current.stopAsync();
-      } catch {
-        // Already stopped or errored.
-      }
-      try {
+      this.teardown = (async () => {
+        try { await current.stopAsync(); } catch { /* already stopped */ }
         await current.destroy();
-      } catch {
-        // Ignore teardown errors.
-      }
+      })();
+      // SDK event handlers can initiate teardown without an awaiting HTTP request.
+      // Keep the rejected promise so a future start cannot overlap a failed release.
+      this.teardown.catch(() => console.error('Could not release the SDK. Restart the server.'));
     }
+    this.engine.reset();
     this.mode = 'idle';
     this.status = 'idle';
-    this.emit('status', this.getState());
-  }
-
-  async wipe() {
-    await this.stop();
-    this.engine.reset();
     this.consentGranted = false;
+    this.telemetryEnabled = false;
     this.lastMetrics = null;
     this.lastError = null;
     this.lastReadiness = null;
+    this.lastValidation = describeValidation(0, 'Awaiting explicit camera consent');
+    return generation;
+  }
+
+  async stop() {
+    const generation = this.clearSession();
+    await this.teardown;
+    if (generation === this.generation) this.emit('status', this.getState());
+  }
+
+  async wipe() {
+    const generation = this.clearSession();
+    this.sandboxControls = defaultControls();
     this.lastValidation = describeValidation(0, 'All in-memory session data cleared');
     this.emit('wiped', { at: new Date().toISOString() });
-    this.emit('status', this.getState());
+    await this.teardown;
+    if (generation === this.generation) this.emit('status', this.getState());
     return this.getState();
   }
 }

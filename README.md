@@ -1,130 +1,78 @@
 # Glassblower's Kiln
 
-**A 100% hands-free biometric glassblowing studio and paced breath sanctuary powered by the [Presage SmartSpectra SDK](https://github.com/Presage-Security/SmartSpectra).**
+Time your exhale to shape hot glass. Blink twice to lock the silhouette and watch it cool. A webcam and [Presage SmartSpectra](https://github.com/Presage-Security/SmartSpectra) supply the controls after setup. The camera-free preview lets you try the same kiln with simulated input.
 
-Your real-time breath waveform inflates molten glass down a virtual blowpipe. Your breathing pace and pulse composure control kiln heat and crystal annealing clarity. Your facial expressions and electrodermal activity (EDA) shift glaze chemistry in real time. A deliberate double-blink advances every stage from **Gather -> Blow & Shape -> Anneal -> Exhibit** with zero hands required.
+[**Watch the original webcam run**](https://youtu.be/M0yoJ3FmlnU) · [**Download the 42-second v1.1 tour**](https://github.com/cyber6058/glassblowers-kiln/releases/download/v1.1.0/glassblowers-kiln-four-commissions.mp4) · [DEV Round Two entry](https://dev.to/cyber6058/glassblowers-kiln-a-100-hands-free-biometric-glassblowing-studio-powered-by-presage-smartspectra-3fem)
 
-Built for the **DEV Presage SmartSpectra SDK Challenge: Round Two** targeting:
-- **Best Game or Interactive Experience** (4 handcrafted vessel commissions with contour fidelity, crystal clarity, symmetry grading, and PNG keepsakes)
-- **Best Accessibility or Wellbeing Use** (100% hands-free blink + breath operation, Open Calm Sanctuary mode, keyboard shortcuts, High Contrast mode, Reduced Motion mode, and procedural Web Audio pacing)
+![Four vessels made by the game's renderer using simulated input, from a simple cup to a double gourd](docs/four-commissions.jpg)
 
-![Glassblower's Kiln — Completed Grade S Celadon Jade Vessel with Live SmartSpectra Signals](docs/exhibit-celadon.jpg)
+## Try it in a minute
 
-![Glassblower's Kiln — Live Blow & Shape Stage with Real-Time Pulse, Breathing & EDA Waveforms](docs/live-blowing.jpg)
+Use Node.js 20 or later on a desktop with a supported native SDK runtime. The lockfile pins SmartSpectra 3.5.0. Tested on Windows x64 with Node.js 24.
 
-> **Live Demo Video (1:58):** [Watch on YouTube](https://youtu.be/M0yoJ3FmlnU) · [Download MP4 (GitHub Release v1.0.0)](https://github.com/cyber6058/glassblowers-kiln/releases/download/v1.0.0/glassblowers-kiln-live-demo.mp4)
-
----
-
-## How Human Signals Drive the Kiln
-
-| Presage SmartSpectra Signal | Studio Mechanic | Why It Feels Natural |
-| --- | --- | --- |
-| **Chest / Abdomen Breathing Trace** (`breathing.upperTrace` / `lowerTrace`) | Blowpipe airflow & molten glass inflation | Exhaling smoothly expands the glowing glass contour toward the golden commission blueprint; rushing creates heat ripples. |
-| **Breathing Rate (BPM) & Pulse Stability** (`breathing.rate`, `cardio.pulseRate`) | Kiln temperature (`820°C–1150°C`) & Annealing clarity | Paced breathing (`5–11 BPM`) and a calm pulse near your rolling baseline cool the furnace into a golden annealing zone (`860°C`) that turns cloudy glass crystal clear. |
-| **HRV (`cardio.hrv.rmssd`) & Arterial Trace** | Visual kiln heartbeat aura & ambient hum | Gives subtle somatic presence without distracting clinical dashboards. |
-| **Facial Expressions & EDA Proxy** (`face.expression`, `eda.trace`) | Glaze chemistry (`Celadon Jade`, `Cobalt Opal`, `Amber Sun`, `Ruby Ember`, `Aurora Pearl`) | Calm composure fires cool Celadon or Cobalt glazes; smiling warms the glass into Ruby Ember; surprise infuses Aurora Pearl. *(Note: EDA trace activates after ~35s of steady tracking per SmartSpectra SDK design.)* |
-| **Blink Detection** (`face.blinking`) | Hands-free stage control | A debounced **double-blink** (two deliberate blinks `220–1250ms` apart) advances from Gather -> Blow -> Anneal -> Exhibit -> Next Vessel without touching a mouse or keyboard. |
-| **Validation Status Codes** (`validationStatus`) | Live framing & lighting guidance | Translates SDK codes (e.g., dim light, chest out of frame, excessive movement) into gentle plain-English hints. |
-
----
-
-## Prerequisites
-
-- **Node.js >= 20** (tested on Windows 11 with Node v24 + built-in webcam; `@smartspectra/node-sdk` ships prebuilt native runtimes for Windows `x64`, macOS `arm64`, and Linux `x64`/`arm64`)
-- A **webcam** (or a local face+chest `.mp4` test clip via `useFile()`)
-- A free **Presage SmartSpectra API key** from [physiology.presagetech.com](https://physiology.presagetech.com/)
-  - *Tip for DEV challenge participants:* redeem promo code `PRESAGEDEV26` on the Presage portal for 2 free months of SmartSpectra Premium (first 250 redemptions, valid through Jan 4, 2027 UTC).
-
----
-
-## Quick Start
-
-```bash
+```sh
 git clone https://github.com/cyber6058/glassblowers-kiln.git
 cd glassblowers-kiln
-npm install
-```
-
-### Option A — Environment Variable or `.env` File (Recommended)
-
-Copy `.env.example` to `.env` and set your key:
-
-```bash
-cp .env.example .env
-# Edit .env and set SMARTSPECTRA_API_KEY=...
+npm ci
 npm start
 ```
 
-Or pass it directly in your shell:
+Open [127.0.0.1:3847](http://127.0.0.1:3847) in one browser tab. In Windows PowerShell, use `npm.cmd` if script execution is restricted.
 
-```powershell
-# PowerShell (Windows)
-$env:SMARTSPECTRA_API_KEY="your_api_key_here"
-npm.cmd start
-```
+- **Preview** — Choose **Try preview without camera or key**. Leave camera consent unchecked. Wait for the moving band, then tap **F** to blow and **F** again to ease off. Tap **B** twice about half a second apart to begin annealing. The preview sends two simulated blink samples through the game's double-blink detector. **Resume auto** restores the simulated breath wave.
+- **Webcam** — Get a [Presage API key](https://physiology.presagetech.com/), select a camera, enter the key and opt in. Choose **Start Live SmartSpectra Studio**. Frame your face and upper chest in steady light. You can optionally run **Check Device Readiness**, which also opens the camera. The server reads `SMARTSPECTRA_API_KEY` from your environment or a local `.env` if the key field is empty.
+- **Local video** — With consent from the person in the recording, enter an absolute video file path along with the API key and opt in. Start the studio to send the file to the local SDK through `useFile()`. The badge distinguishes video from webcam and preview. The demo screen recordings show the UI and cannot serve as face-and-chest source clips.
 
-```bash
-# macOS / Linux
-SMARTSPECTRA_API_KEY="your_api_key_here" npm start
-```
+## Playing the four commissions
 
-Then open **http://127.0.0.1:3847** in your browser.
+The two gold marks show the target width where the band crosses the glass. A comfortable exhale adds volume at that height. On a later pass, ease off to let overblown glass draw back. There is no countdown. Skip a pass whenever you want.
 
-### Option B — Enter API Key in the Consent Gate UI
+| Commission | Where to add air | Where to ease off |
+| --- | --- | --- |
+| Kyoto Tea Vessel | Across the wide belly | When the rim meets the outline |
+| Tidepool Lantern | Low on the vessel | Along the narrow collar |
+| Starlight Amphora | At the high shoulder | Through the neck below the flared lip |
+| Imperial Double Gourd | Each lobe separately | At the waist between the lobes |
 
-Run `npm start`, open **http://127.0.0.1:3847**, review the **Camera Consent & Privacy Gate**, select your camera (or enter a local video file path), paste your API key into the password field (kept strictly in RAM, never saved to disk), check the consent box, optionally run **Check Device Readiness**, and click **Start Live SmartSpectra Studio**.
+![The double gourd during a sandbox session. The moving band crosses the lower lobe and the cue calls for less air.](docs/shape-the-gourd.jpg)
 
-### Testing Without a Live Camera (Judges / CI)
+The kiln suggests annealing at 91% fidelity. You can lock the shape earlier. Let cooling finish to build clarity. The score combines **60% silhouette fidelity**, **25% clarity** and **15% symmetry**. Fidelity accounts for both average contour error and the largest local miss. Symmetry estimates how even the profile is from slice to slice. The glass rotates around a shared axis.
 
-1. **Pre-recorded Video Mode (Real SmartSpectra SDK):** In the Consent Gate, enter the path to any local `.mp4` video showing a face and upper chest. The server uses `sdk.useFile(videoFile, { interframeDelayMs: 33 })` to run real SmartSpectra physiological processing on the file.
-2. **Non-Live Preview Sandbox:** Click **Open Non-Live Preview Sandbox** to inspect the glassblowing canvas, accessibility modes, and HUD layout without an API key. The top badge clearly labels this mode `SANDBOX PREVIEW (NON-LIVE)`.
+**Calm Sanctuary** opens a freeform kiln with no target or displayed grade. In either mode you can save a finished vessel as a PNG or move on to another piece.
 
-### Running Automated Tests
+## Controls
 
-```bash
-npm test
-```
+| Input | Effect |
+| --- | --- |
+| Exhale / ease off | Shape / settle the glass under the moving band |
+| Two blinks 220–1,250 ms apart | Advance one stage, with a 1.6 s cooldown between pairs |
+| Space or Enter on the kiln | Advance. On a button these keys activate the focused control |
+| 1–4 or arrow keys in the commission list | Start a different commission |
+| M | Toggle the kiln soundscape |
+| F / B in preview | Toggle manual air / send one simulated blink |
+| High Contrast / Motion Reduced | Improve contrast / reduce decorative motion |
 
-*(On Windows PowerShell with restricted script policies, use `npm.cmd test` and `npm.cmd start`.)*
+![A simulated first blink arms the control, a second starts cooling, then the double gourd appears on its plinth.](docs/blink-and-anneal.gif)
 
----
+## How the signals change the glass
 
-## Controls & Accessibility
+- [SDK bridge](src/sdk-bridge.js) decodes SmartSpectra samples locally. [HTTP server](src/server.js) sends metrics and camera guidance over a loopback event stream.
+- [Signal engine](src/signals.js) derives airflow from a falling chest or abdomen trace. Breathing pace, pulse relative to a rolling baseline and movement smoothness contribute to composure. This affects kiln temperature, the ambient hum and clarity. A smile or surprise selects a warm or violet glaze. Otherwise composure selects the palette. HRV and EDA are displayed when available.
+- [Kiln simulation](src/kiln.js) models 28 slices. Each mold has a different tool width, sweep speed and response to excess airflow. The [canvas studio](public/app.js) renders the changing profile and shows the first and second blink separately. A stalled input stream pauses the simulation.
 
-- **100% Hands-Free:** Breath shapes the glass; **double-blink** advances stages and cycles to the next commission.
-- **Keyboard Equivalents:**
-  - `1` – `4`: Switch vessel commission blueprint
-  - `Space` / `Enter`: Advance stage (`Gather -> Blow -> Anneal -> Exhibit -> Next Vessel`)
-  - `M`: Toggle procedural Web Audio soundscape
-- **Visual Comfort:** One-click **High Contrast** and **Reduced Motion** toggles (also automatically honors `prefers-reduced-motion`).
+## Demo and tests
 
----
+The [original webcam MP4](https://github.com/cyber6058/glassblowers-kiln/releases/download/v1.0.0/glassblowers-kiln-live-demo.mp4) shows consent, live SDK signals, the original scoring system and a wipe. The [v1.1 tour](docs/glassblowers-kiln-four-commissions.mp4) includes seven seconds from that recording at 0:03. The four new challenges and freeform scenes use scripted sandbox inputs. The labels show which sections are sped up. At 0:28 the simulated blink pair and cooling play at normal speed.
 
-## Architecture
+Run `npm test` for the signal, physics, consent, teardown, retry and local HTTP tests. They use synthetic traces and SDK doubles. The [craft regression test](tests/craft.test.js) compares a fixed rhythm with a player following only the visible cues. The fixed rhythm earns S on at most one vessel. Following the cues can earn S on all four.
 
-```text
-Webcam / Video File
-       │
-       ▼
-@smartspectra/node-sdk (Local Native C++ Engine — on-device metrics)
-       │  protobuf metrics + validationStatus + checkDeviceReadiness()
-       ▼
-src/sdk-bridge.js + src/signals.js
-       │  Consent Gate (HTTP 403) + Breath/Composure/Glaze/Double-Blink Engine
-       ▼  Server-Sent Events (/api/stream, 127.0.0.1 only)
-public/app.js + src/kiln.js
-       │  60fps HTML5 Canvas Molten-to-Crystal Kiln + Web Audio Soundscape
-```
+## Consent and data handling
 
----
+The studio is a creative game. It makes no clinical measurements for medical decisions. Breathe normally and take breaks as needed.
 
-## Consent and Data Handling
+1. Live capture and camera readiness require explicit consent before the server opens the device. Preview runs a signal generator and requires no camera permission.
+2. The local native SDK processes frames. The app never records, uploads or sends raw frames to the browser. Presage handles authentication and credit checks. Optional SDK diagnostics are off by default. Opting in permits aggregate session and readiness diagnostics associated with your account. No third-party AI service processes your session.
+3. Use a trusted local machine. One process serves one active studio on loopback. Rolling signals, session controls and gallery contents stay in memory. **Stop Camera & Wipe** clears the browser, revokes the session, releases the native SDK and ignores stale callbacks. If teardown cannot be confirmed, the studio offers a retry. An active session also shuts down after its last event stream has been disconnected for three seconds.
+4. Saved PNGs, source videos and any key you configured in an environment variable or `.env` remain yours to delete. The game does not persist a key entered in the setup form.
 
-1. **Explicit Opt-In Before Camera Access:** Neither the camera nor `checkDeviceReadiness()` ever activates on page load. Both `POST /api/session/start` and `POST /api/readiness` enforce `consent === true` server-side (returning HTTP `403` otherwise) and require checking the consent box in the **Camera Consent & Privacy Gate**.
-2. **On-Device Physiological Processing:** All breathing traces, pulse rate, HRV, blink, expression, and EDA signals are computed locally on your machine by `@smartspectra/node-sdk`. Raw camera frames are never written to disk, never sent to the browser, and never uploaded to any third-party AI API.
-3. **Network Boundary & Optional SDK Telemetry:**
-   - Presage servers are contacted for API key authentication and credit/usage checks required by SmartSpectra SDK.
-   - SmartSpectra's optional diagnostic telemetry is **explicitly disabled by default** (`enableTelemetry: false`). Users may opt in via the unchecked checkbox in the Consent Gate; per Presage's telemetry documentation, when enabled, telemetry sends aggregate session/readiness diagnostics correlated to your authenticated API account (never raw video frames or measured physiological vitals).
-4. **Zero Persistence & One-Click Wipe:** All biometric waveforms, rolling baselines, and exhibited vessels live strictly in volatile RAM. Clicking the persistent **Stop Camera & Wipe** button immediately calls `stopAsync()` + `destroy()` on the native SDK handle, clears all server and browser buffers, unchecks consent, and resets the studio. Files are only written to disk if you explicitly click **Save Vessel PNG** to download your artwork.
-5. **Non-Medical Disclaimer:** Glassblower's Kiln is an interactive creative craft game and mindful breathing ritual. It is **not** a medical device and must not be used for medical diagnosis, clinical monitoring, or treatment decisions.
+Submitted to the [Presage SmartSpectra SDK Challenge, Round Two](https://dev.to/challenges/presage-2026-12-09) for Best Game or Interactive Experience and Best Accessibility or Wellbeing Use. Developed with AI coding assistance.

@@ -1,6 +1,6 @@
 {
   "name": "glassblowers-kiln",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Hands-free biometric glassblowing studio & paced breath sanctuary powered by Presage SmartSpectra SDK",
   "scripts": {
@@ -9,7 +9,7 @@
     "check-cameras": "node -e \"import('@smartspectra/node-sdk').then(m => console.log(m.SmartSpectraSDK.availableCameras()))\""
   },
   "dependencies": {
-    "@smartspectra/node-sdk": "latest"
+    "@smartspectra/node-sdk": "3.5.0"
   },
   "engines": {
     "node": ">=20.0.0"

@@ -6,7 +6,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SmartSpectraBridge } from './sdk-bridge.js';
+import { normalizeApiKey, SmartSpectraBridge } from './sdk-bridge.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
@@ -55,8 +55,35 @@ function sendJson(res, statusCode, payload) {
   res.end(raw);
 }
 
-export function createAppServer({ bridge = new SmartSpectraBridge(), envApiKey = process.env.SMARTSPECTRA_API_KEY || '' } = {}) {
+export function createAppServer({
+  bridge = new SmartSpectraBridge(),
+  envApiKey = process.env.SMARTSPECTRA_API_KEY || '',
+  disconnectGraceMs = 3000,
+} = {}) {
   const sseClients = new Set();
+  let disconnectTimer;
+  let revoked = 0;
+  let closing = false;
+  let setupBusy = false;
+  let sessionOpen = false;
+
+  function revoke() {
+    clearTimeout(disconnectTimer);
+    revoked++;
+    setupBusy = false;
+    sessionOpen = false;
+  }
+
+  function watchDisconnect() {
+    if (closing || sseClients.size || !sessionOpen) return;
+    clearTimeout(disconnectTimer);
+    disconnectTimer = setTimeout(() => {
+      if (closing || sseClients.size) return;
+      revoke();
+      bridge.wipe().catch(() => console.error('Could not release the SDK. Restart the server.'));
+    }, disconnectGraceMs);
+    disconnectTimer.unref();
+  }
 
   function broadcast(event, data) {
     const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -71,18 +98,41 @@ export function createAppServer({ bridge = new SmartSpectraBridge(), envApiKey =
 
   bridge.on('metrics', (m) => broadcast('metrics', m));
   bridge.on('validation', (v) => broadcast('validation', v));
-  bridge.on('status', (s) => broadcast('status', s));
+  bridge.on('status', (s) => {
+    // A finished input file or a fatal SDK error also ends the reservation.
+    if (s.mode === 'idle' && !s.consentGranted) {
+      clearTimeout(disconnectTimer);
+      sessionOpen = false;
+    }
+    broadcast('status', s);
+  });
   bridge.on('sdkError', (e) => broadcast('sdkError', e));
   bridge.on('wiped', (w) => broadcast('wiped', w));
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url || '/', 'http://127.0.0.1');
-    const pathname = url.pathname;
-
+    let requestKey = '';
     try {
+      if (closing) return sendJson(res, 503, { error: 'Shutting down.' });
+      const { pathname } = new URL(req.url || '/', 'http://127.0.0.1');
+      const { host, origin } = req.headers;
+      const port = req.socket.localPort;
+      // Loopback binding alone doesn't prevent requests from unrelated browser tabs.
+      if (!['127.0.0.1', 'localhost', '[::1]'].some((h) => host === h + ':' + port || (port === 80 && host === h))) {
+        return sendJson(res, 403, { error: 'Local studio host required.' });
+      }
+      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      if (pathname.startsWith('/api/')) {
+        const site = req.headers['sec-fetch-site'];
+        if ((origin && origin !== 'http://' + host) || (site && !['same-origin', 'none'].includes(site))) {
+          return sendJson(res, 403, { error: 'Same-origin studio request required.' });
+        }
+      }
+      const requestGeneration = revoked;
       if (req.method === 'GET' && pathname === '/api/status') {
+        const { lastMetrics, ...status } = bridge.getState();
         return sendJson(res, 200, {
-          ...bridge.getState(),
+          ...status,
           hasEnvApiKey: Boolean(envApiKey && envApiKey.trim()),
           cameras: SmartSpectraBridge.listCameras(),
         });
@@ -91,56 +141,76 @@ export function createAppServer({ bridge = new SmartSpectraBridge(), envApiKey =
       if (req.method === 'GET' && pathname === '/api/stream') {
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
-          'Cache-Control': 'no-cache, no-transform',
+          'Cache-Control': 'no-store, no-transform',
           'Connection': 'keep-alive',
           'X-Content-Type-Options': 'nosniff',
         });
-        res.write(`event: status\ndata: ${JSON.stringify(bridge.getState())}\n\n`);
+        clearTimeout(disconnectTimer);
+        res.write(`retry: 1000\nevent: status\ndata: ${JSON.stringify(bridge.getState())}\n\n`);
         sseClients.add(res);
-        req.on('close', () => sseClients.delete(res));
+        res.on('close', () => {
+          sseClients.delete(res);
+          watchDisconnect();
+        });
         return;
       }
 
-      if (req.method === 'POST' && pathname === '/api/readiness') {
-        const body = await readJsonBody(req);
-        if (body.consent !== true) {
-          return sendJson(res, 403, { error: 'Explicit camera consent is required before checking device readiness.' });
+      if (req.method === 'POST' && ['/api/readiness', '/api/session/start'].includes(pathname)) {
+        if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+          return sendJson(res, 415, { error: 'JSON request required.' });
         }
-        const key = (typeof body.apiKey === 'string' && body.apiKey.trim()) || envApiKey;
-        const result = await bridge.checkReadiness({
-          apiKey: key,
-          cameraId: typeof body.cameraId === 'string' ? body.cameraId : '',
-          enableTelemetry: Boolean(body.enableTelemetry),
-        });
-        return sendJson(res, 200, result);
-      }
-
-      if (req.method === 'POST' && pathname === '/api/session/start') {
         const body = await readJsonBody(req);
-        if (body.consent !== true) {
+        if (requestGeneration !== revoked || res.destroyed) {
+          return sendJson(res, 409, { error: 'Session request cancelled.' });
+        }
+        if (body?.consent !== true) {
           return sendJson(res, 403, { error: 'Explicit consent is required before opening camera or preview.' });
         }
-        if (body.mode === 'sandbox') {
-          const state = await bridge.startSandbox({ consent: true });
-          return sendJson(res, 200, state);
+        if (setupBusy || sessionOpen || bridge.getState().mode !== 'idle') {
+          return sendJson(res, 409, {
+            error: 'The studio is already in use. Wait for setup to finish or use Stop Camera & Wipe in the active tab first.',
+          });
         }
         const key = (typeof body.apiKey === 'string' && body.apiKey.trim()) || envApiKey;
-        const state = await bridge.startLive({
+        requestKey = normalizeApiKey(key);
+        const options = {
           apiKey: key,
           cameraId: typeof body.cameraId === 'string' ? body.cameraId : '',
-          videoFile: typeof body.videoFile === 'string' ? body.videoFile.trim() : '',
-          enableTelemetry: Boolean(body.enableTelemetry),
+          enableTelemetry: body.enableTelemetry === true,
           consent: true,
-        });
-        return sendJson(res, 200, state);
+        };
+        setupBusy = true;
+        try {
+          if (pathname === '/api/readiness') {
+            return sendJson(res, 200, await bridge.checkReadiness(options));
+          }
+          if (body.mode !== undefined && !['live', 'sandbox'].includes(body.mode)) {
+            return sendJson(res, 400, { error: 'Unknown session mode.' });
+          }
+          const state = body.mode === 'sandbox'
+            ? await bridge.startSandbox({ consent: true })
+            : await bridge.startLive({ ...options, videoFile: typeof body.videoFile === 'string' ? body.videoFile.trim() : '' });
+          if (requestGeneration !== revoked) return sendJson(res, 409, { error: 'Session request cancelled.' });
+          // Stay reserved even while the SDK internally restarts with core metrics.
+          sessionOpen = true;
+          watchDisconnect();
+          return sendJson(res, 200, state);
+        } catch (err) {
+          if (requestGeneration !== revoked) return sendJson(res, 409, { error: 'Session request cancelled.' });
+          throw err;
+        } finally {
+          if (requestGeneration === revoked) setupBusy = false;
+        }
       }
 
       if (req.method === 'POST' && pathname === '/api/session/stop') {
+        revoke();
         await bridge.stop();
         return sendJson(res, 200, bridge.getState());
       }
 
       if (req.method === 'POST' && pathname === '/api/session/wipe') {
+        revoke();
         const state = await bridge.wipe();
         return sendJson(res, 200, state);
       }
@@ -177,17 +247,23 @@ export function createAppServer({ bridge = new SmartSpectraBridge(), envApiKey =
 
       return sendJson(res, 405, { error: 'Method not allowed' });
     } catch (err) {
-      return sendJson(res, 400, { error: err?.message || 'Request failed' });
+      const message = String(err?.message || 'Request failed');
+      return sendJson(res, 400, { error: requestKey ? message.replaceAll(requestKey, '[redacted]') : message });
     }
   });
 
   server.closeAll = async () => {
+    closing = true;
+    revoke();
     for (const c of sseClients) {
       try { c.end(); } catch {}
     }
     sseClients.clear();
     await bridge.stop();
-    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => {
+      server.close(resolve);
+      server.closeAllConnections();
+    });
   };
 
   return { server, bridge };
